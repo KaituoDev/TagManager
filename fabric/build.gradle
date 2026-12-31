@@ -31,12 +31,12 @@ dependencies {
     compileOnly 'net.luckperms:api:5.5'
     testRuntimeOnly 'net.luckperms:api:5.5'
     implementation 'me.lucko:fabric-permissions-api:0.7.0'
-    implementation include('eu.pb4:placeholder-api:3.1.0-beta.1+26.2')
-    implementation include('net.kyori:adventure-text-serializer-legacy:5.2.0')
+    implementation include('eu.pb4:placeholder-api:3.0.0+26.1')
+    implementation include('net.kyori:adventure-text-serializer-legacy:4.26.1')
     // The platform module supplies the Fabric Audience bridge at runtime. Keep it
     // as a nested mod so servers do not need to install Adventure separately.
-    implementation 'net.kyori:adventure-platform-fabric:7.1.1'
-    include 'net.kyori:adventure-platform-fabric:7.1.1'
+    implementation 'net.kyori:adventure-platform-fabric:6.9.0'
+    include 'net.kyori:adventure-platform-fabric:6.9.0'
 
     implementation project(':common')
 

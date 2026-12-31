@@ -6,7 +6,7 @@ the player's global `kaituotags.current` metadata. Tag text uses
 [MiniMessage](https://docs.advntr.dev/minimessage/format.html), and players can
 choose their obtained tags through Minecraft's native dialog UI or a chest menu.
 
-Fabric, modern Paper, and Velocity target Minecraft 26.2 and Java 25.
+Fabric targets Minecraft 26.1.2, while modern Paper and Velocity target Minecraft 26.2; all use Java 25.
 The Paper Legacy build supports Paper 1.21.4 and later, starting with Java 21
 (use the Java version required by your server).
 
