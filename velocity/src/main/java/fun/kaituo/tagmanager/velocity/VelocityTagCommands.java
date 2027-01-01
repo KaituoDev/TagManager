@@ -4,6 +4,9 @@ import com.mojang.brigadier.Message;
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
+import fun.kaituo.tagmanager.CurrentTag;
+import fun.kaituo.tagmanager.NetworkTags;
 import fun.kaituo.tagmanager.TagCommands;
 import fun.kaituo.tagmanager.TagDialogRenderer;
 import fun.kaituo.tagmanager.TagsMap;
@@ -19,11 +22,29 @@ import java.util.function.Predicate;
 import java.util.concurrent.Executor;
 
 final class VelocityTagCommands extends TagCommands<CommandSource> {
+    static final MinecraftChannelIdentifier CURRENT_CHANNEL = MinecraftChannelIdentifier.from(NetworkTags.CHANNEL);
     private final ProxyServer server;
+    private final TagsMap catalog;
 
     VelocityTagCommands(TagsMap tags, Logger logger, TagDialogRenderer dialogs, ProxyServer server) {
         super(tags, logger, dialogs);
         this.server = server;
+        this.catalog = tags;
+    }
+
+    void refresh(Player player) {
+        player.getCurrentServer().ifPresent(connection -> {
+            UUID id = player.getUniqueId();
+            connection.sendPluginMessage(CURRENT_CHANNEL, NetworkTags.encode(id, CurrentTag.lookup(id, catalog)));
+        });
+    }
+
+    @Override protected void userSaved(UUID player) {
+        server.getPlayer(player).ifPresent(this::refresh);
+    }
+
+    @Override protected void catalogChanged() {
+        server.getAllPlayers().forEach(this::refresh);
     }
 
     @Override

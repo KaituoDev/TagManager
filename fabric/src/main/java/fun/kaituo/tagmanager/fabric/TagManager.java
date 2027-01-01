@@ -1,5 +1,7 @@
 package fun.kaituo.tagmanager.fabric;
 
+import fun.kaituo.tagmanager.CurrentTag;
+import fun.kaituo.tagmanager.NetworkTags;
 import fun.kaituo.tagmanager.Tag;
 import fun.kaituo.tagmanager.TagsMap;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -33,6 +35,7 @@ public class TagManager implements ModInitializer {
             File tagsFile = new File(configDir.toFile(), "tags.json");
             TagsMap tagsMap = new TagsMap(tagsFile, tags, LOGGER);
             tagsMap.load();
+            TagPlaceholders.register(id -> CurrentTag.lookup(id, tagsMap), config.getConfig().legacyBracedHex);
             CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                     new FabricTagCommands(tagsMap, LOGGER, dialogRenderer, () -> server).register(dispatcher));
             ServerLifecycleEvents.SERVER_STOPPING.register(_ -> {
@@ -40,8 +43,9 @@ public class TagManager implements ModInitializer {
                 tagsMap.save();
             });
         } else {
-            // In network mode Velocity owns commands/data and forwards only render requests.
-            NetworkMessages.register(dialogRenderer);
+            NetworkTags current = new NetworkTags();
+            NetworkMessages.register(dialogRenderer, current);
+            TagPlaceholders.register(current, config.getConfig().legacyBracedHex);
         }
     }
 

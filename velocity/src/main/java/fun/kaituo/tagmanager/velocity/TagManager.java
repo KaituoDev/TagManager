@@ -13,6 +13,7 @@ import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
+import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ServerConnection;
 import com.google.gson.JsonParseException;
@@ -36,6 +37,7 @@ public class TagManager {
     private static final MinecraftChannelIdentifier SELECTION_CHANNEL = MinecraftChannelIdentifier.from(TagSelectionRequestCodec.CHANNEL);
 
     private final ProxyServer server;
+    private final VelocityTagCommands commands;
     private final Logger logger;
     private final TagsMap config;
     private static final HashMap<String, Tag> tags = new HashMap<>();
@@ -48,28 +50,39 @@ public class TagManager {
         File configFile = new File(dataDirectory.toFile(), "tags.json");
         this.config = new TagsMap(configFile, tags, logger);
         config.load();
+        commands = new VelocityTagCommands(config, logger, new VelocityTagDialogRenderer(server), server);
     }
 
     @Subscribe(order = PostOrder.LAST)
     public void checkMessaging(ProxyInitializeEvent event) {
         if (LuckPermsProvider.get().getMessagingService().isEmpty()) {
-            logger.warn("LuckPerms messaging is disabled. Tag changes will save, but backends may display stale prefixes until they refresh.");
+            logger.warn("LuckPerms messaging is disabled. Tag changes will save, but other LuckPerms instances may have stale tag data.");
         }
     }
 
     @Subscribe
     public void onProxyInitialize(ProxyInitializeEvent event) {
         server.getChannelRegistrar().register(MinecraftChannelIdentifier.from(TagDialogRequestCodec.CHANNEL));
-        server.getChannelRegistrar().register(SELECTION_CHANNEL);
+        server.getChannelRegistrar().register(SELECTION_CHANNEL, VelocityTagCommands.CURRENT_CHANNEL);
         CommandDispatcher<CommandSource> dispatcher = new CommandDispatcher<>();
-        new VelocityTagCommands(config, logger, new VelocityTagDialogRenderer(server), server).register(dispatcher);
+        commands.register(dispatcher);
         @SuppressWarnings("unchecked")
         LiteralCommandNode<CommandSource> tagsCommand = (LiteralCommandNode<CommandSource>) dispatcher.getRoot().getChild("tags");
         server.getCommandManager().register(new BrigadierCommand(tagsCommand));
     }
 
     @Subscribe
+    public void onServerPostConnect(ServerPostConnectEvent event) {
+        commands.refresh(event.getPlayer());
+    }
+
+    @Subscribe
     public void onPluginMessage(PluginMessageEvent event) {
+        // Only the proxy may publish display data. Never forward a client's custom payload.
+        if (VelocityTagCommands.CURRENT_CHANNEL.equals(event.getIdentifier())) {
+            event.setResult(PluginMessageEvent.ForwardResult.handled());
+            return;
+        }
         if (!SELECTION_CHANNEL.equals(event.getIdentifier())) return;
         event.setResult(PluginMessageEvent.ForwardResult.handled());
         if (!(event.getSource() instanceof ServerConnection connection)

@@ -2,12 +2,21 @@ package fun.kaituo.tagmanager.velocity;
 
 import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
+import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
+import fun.kaituo.tagmanager.NetworkTags;
 import fun.kaituo.tagmanager.TagSelectionRequest;
 import fun.kaituo.tagmanager.TagSelectionRequestCodec;
+import net.luckperms.api.LuckPerms;
+import net.luckperms.api.LuckPermsProvider;
+import net.luckperms.api.context.ImmutableContextSet;
+import net.luckperms.api.model.data.NodeMap;
+import net.luckperms.api.model.user.User;
+import net.luckperms.api.model.user.UserManager;
+import net.luckperms.api.node.types.MetaNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -61,7 +70,9 @@ class TagSelectionTest {
             if (method.getName().equals("getCommandManager")) return commands;
             throw new AssertionError(method);
         });
-        Files.writeString(directory.resolve("tags.json"), "{}");
+        Files.writeString(directory.resolve("tags.json"), """
+                {"vip":{"prefix":"<gold>VIP</gold>","description":"Info"}}
+                """);
         Logger logger = LoggerFactory.getLogger(TagSelectionTest.class);
         plugin = new TagManager(server, logger, directory);
     }
@@ -74,6 +85,54 @@ class TagSelectionTest {
             assertFalse(event.getResult().isAllowed());
         }
         assertEquals(List.of("tags assign vip", "tags unassign"), executed);
+    }
+
+    @Test
+    void serverSwitchSendsCurrentSelectionToTheNewConnection() throws Exception {
+        NetworkTags backend = new NetworkTags();
+        current = stub(ServerConnection.class, (proxy, method, args) -> {
+            assertEquals("sendPluginMessage", method.getName());
+            assertEquals(MinecraftChannelIdentifier.from(NetworkTags.CHANNEL), args[0]);
+            return backend.receive(id, (byte[]) args[1]);
+        });
+        ImmutableContextSet contexts = stub(ImmutableContextSet.class, (proxy, method, args) -> method.getName().equals("isEmpty"));
+        MetaNode selection = stub(MetaNode.class, (proxy, method, args) -> switch (method.getName()) {
+            case "getMetaKey" -> "kaituotags.current";
+            case "getMetaValue" -> "vip";
+            case "getContexts" -> contexts;
+            case "getValue" -> true;
+            case "hasExpired" -> false;
+            default -> throw new AssertionError(method);
+        });
+        NodeMap data = stub(NodeMap.class, (proxy, method, args) -> List.of(selection));
+        User user = stub(User.class, (proxy, method, args) -> data);
+        UserManager users = stub(UserManager.class, (proxy, method, args) -> {
+            assertEquals("getUser", method.getName());
+            assertEquals(id, args[0]);
+            return user;
+        });
+        LuckPerms api = stub(LuckPerms.class, (proxy, method, args) -> users);
+        var instance = LuckPermsProvider.class.getDeclaredField("instance");
+        instance.setAccessible(true);
+        Object previous = instance.get(null);
+        try {
+            instance.set(null, api);
+            plugin.onServerPostConnect(new ServerPostConnectEvent(player, null));
+            assertEquals("vip", backend.apply(id).id());
+            assertEquals("<gold>VIP</gold>", backend.apply(id).tag().prefix);
+            assertEquals("Info", backend.apply(id).tag().description);
+        } finally {
+            instance.set(null, previous);
+        }
+    }
+
+    @Test
+    void preventsClientsFromPublishingTheirOwnTagDisplay() {
+        PluginMessageEvent event = new PluginMessageEvent(player, connection,
+                MinecraftChannelIdentifier.from(NetworkTags.CHANNEL), NetworkTags.encode(id, null));
+        plugin.onPluginMessage(event);
+        assertFalse(event.getResult().isAllowed());
+        assertTrue(executed.isEmpty());
     }
 
     @Test

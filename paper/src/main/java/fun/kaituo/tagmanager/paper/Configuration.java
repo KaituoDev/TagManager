@@ -53,5 +53,6 @@ final class Configuration {
 
     static final class ModConfig {
         boolean network = false;
+        boolean legacyBracedHex = false;
     }
 }

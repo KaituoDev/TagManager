@@ -20,6 +20,7 @@ import net.luckperms.api.node.NodeType;
 import net.luckperms.api.node.matcher.NodeMatcher;
 import net.luckperms.api.node.matcher.NodeMatcherFactory;
 import net.luckperms.api.node.types.PermissionNode;
+import net.luckperms.api.node.types.MetaNode;
 import net.luckperms.api.node.types.PrefixNode;
 import net.luckperms.api.query.QueryOptions;
 import net.luckperms.api.util.Tristate;
@@ -210,14 +211,22 @@ class TagCommandsTest {
         return grant;
     }
 
-    private PrefixNode vipPrefix() {
+    private MetaNode vipSelection() {
         NodeBuilderRegistry registry = mock(NodeBuilderRegistry.class);
-        PrefixNode.Builder builder = mock(PrefixNode.Builder.class, RETURNS_SELF);
-        PrefixNode prefix = mock(PrefixNode.class);
+        MetaNode.Builder builder = mock(MetaNode.Builder.class);
+        MetaNode selection = mock(MetaNode.class);
+        ImmutableContextSet contexts = mock(ImmutableContextSet.class);
+        when(contexts.isEmpty()).thenReturn(true);
+        when(selection.getContexts()).thenReturn(contexts);
+        when(selection.getMetaKey()).thenReturn("kaituotags.current");
+        when(selection.getMetaValue()).thenReturn("vip");
+        when(selection.getValue()).thenReturn(true);
         when(api.getNodeBuilderRegistry()).thenReturn(registry);
-        when(registry.forPrefix()).thenReturn(builder);
-        when(builder.build()).thenReturn(prefix);
-        return prefix;
+        when(registry.forMeta()).thenReturn(builder);
+        when(builder.key("kaituotags.current")).thenReturn(builder);
+        when(builder.value("vip")).thenReturn(builder);
+        when(builder.build()).thenReturn(selection);
+        return selection;
     }
 
     @Test
@@ -260,11 +269,11 @@ class TagCommandsTest {
         PermissionNode grant = grantNode();
         PermissionNode denied = grantNode();
         when(denied.getValue()).thenReturn(false);
-        PrefixNode prefix = vipPrefix();
-        when(data.toCollection()).thenReturn(List.of(grant, denied, prefix));
+        MetaNode selection = vipSelection();
+        when(data.toCollection()).thenReturn(List.of(grant, denied, selection));
         commands.execute("tags revoke TestPlayer vip", this);
         verify(data).remove(grant);
-        verify(data).remove(prefix);
+        verify(data).clear(any(Predicate.class));
         verify(data, never()).remove(denied);
         assertEquals(List.of("save"), events);
     }
@@ -274,19 +283,19 @@ class TagCommandsTest {
         loadedUser.complete(user);
         PermissionNode grant = grantNode();
         PermissionNode inherited = grantNode();
-        PrefixNode prefix = vipPrefix();
-        when(data.toCollection()).thenReturn(List.of(grant, prefix));
+        MetaNode selection = vipSelection();
+        when(data.toCollection()).thenReturn(List.of(grant, selection));
         when(user.resolveInheritedNodes(NodeType.PERMISSION, active)).thenReturn(List.of(inherited));
         when(permissions.checkPermission("kaituotags.tag.vip")).thenReturn(Tristate.TRUE);
         commands.execute("tags revoke TestPlayer", this);
         verify(data).remove(grant);
-        verify(data, never()).remove(prefix);
+        verify(data, never()).clear(any(Predicate.class));
         assertEquals(List.of("save"), events);
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void deleteRequiresDeletePermissionAndCleansStoredPrefix() throws Exception {
+    void deleteRequiresDeletePermissionAndCleansStoredId() throws Exception {
         CommandDispatcher<Object> createOnly = new CommandDispatcher<>();
         new TestCommands(tags, requests::add) {
             protected Predicate<Object> checkPermission(String permission) {
@@ -294,17 +303,18 @@ class TagCommandsTest {
             }
         }.register(createOnly);
         assertThrows(CommandSyntaxException.class, () -> createOnly.execute("tags delete vip", this));
-        PrefixNode prefix = vipPrefix();
+        MetaNode selection = vipSelection();
         NodeMatcherFactory factory = mock(NodeMatcherFactory.class);
-        NodeMatcher<PrefixNode> matcher = mock(NodeMatcher.class);
+        NodeMatcher<MetaNode> matcher = mock(NodeMatcher.class);
         when(api.getNodeMatcherFactory()).thenReturn(factory);
-        when(factory.key(prefix)).thenReturn(matcher);
-        when(users.searchAll(matcher)).thenReturn(CompletableFuture.completedFuture(Map.of(playerId, List.of(prefix))));
-        when(data.toCollection()).thenReturn(List.of(prefix));
+        when(factory.key(selection)).thenReturn(matcher);
+        when(users.searchAll(matcher)).thenReturn(CompletableFuture.completedFuture(Map.of(playerId, List.of(selection))));
+        when(data.toCollection()).thenReturn(List.of(selection));
+        tags.tags.put("second", new Tag("VIP", null));
         commands.execute("tags delete vip", this);
         assertTrue(messages.isEmpty());
         loadedUser.complete(user);
-        verify(data).remove(prefix);
+        verify(data).remove(selection);
         assertFalse(tags.tags.containsKey("vip"));
         assertEquals(List.of("save"), events);
     }
@@ -313,14 +323,14 @@ class TagCommandsTest {
     void laterCommandWaitsForSaveAndRecoversFromFailure() throws Exception {
         loadedUser.complete(user);
         PermissionNode grant = grantNode();
-        PrefixNode prefix = vipPrefix();
+        MetaNode selection = vipSelection();
         when(user.resolveInheritedNodes(NodeType.PERMISSION, active)).thenReturn(List.of(grant));
         when(permissions.checkPermission("kaituotags.tag.vip")).thenReturn(Tristate.TRUE);
         CompletableFuture<Void> first = new CompletableFuture<>();
         saved = first;
         commands.execute("tags assign vip", this);
         commands.execute("tags unassign", this);
-        verify(data).add(prefix);
+        verify(data).add(selection);
         assertEquals(List.of("save"), events);
         saved = CompletableFuture.completedFuture(null);
         first.completeExceptionally(new RuntimeException("unavailable"));
@@ -344,10 +354,10 @@ class TagCommandsTest {
 
     @Test
     void databaseSearchFailureRestoresTagForRetry() throws Exception {
-        PrefixNode prefix = vipPrefix();
+        MetaNode selection = vipSelection();
         NodeMatcherFactory factory = mock(NodeMatcherFactory.class);
         when(api.getNodeMatcherFactory()).thenReturn(factory);
-        when(factory.key(prefix)).thenThrow(new IllegalStateException("search unavailable"));
+        when(factory.key(selection)).thenThrow(new IllegalStateException("search unavailable"));
         commands.execute("tags delete vip", this);
         assertTrue(tags.tags.containsKey("vip"));
         assertEquals(1, failures.size());
@@ -355,13 +365,49 @@ class TagCommandsTest {
     }
 
     @Test
-    void deletingSharedPrefixDoesNotEraseAmbiguousAssignments() throws Exception {
+    void sharedDisplayDoesNotPreserveRevokedId() throws Exception {
+        loadedUser.complete(user);
         tags.tags.put("second", new Tag("VIP", null));
-        commands.execute("tags delete vip", this);
-        assertFalse(tags.tags.containsKey("vip"));
-        assertTrue(tags.tags.containsKey("second"));
-        verify(users, never()).searchAll(any());
-        assertTrue(events.isEmpty());
+        PermissionNode grant = grantNode();
+        PermissionNode other = grantNode();
+        when(other.getPermission()).thenReturn("kaituotags.tag.second");
+        when(permissions.checkPermission("kaituotags.tag.second")).thenReturn(Tristate.TRUE);
+        when(user.resolveInheritedNodes(NodeType.PERMISSION, active)).thenReturn(List.of(other));
+        MetaNode selection = vipSelection();
+        when(data.toCollection()).thenReturn(List.of(grant, selection));
+        commands.execute("tags revoke TestPlayer vip", this);
+        verify(data).clear(any(Predicate.class));
+    }
+
+    @Test
+    void lookupTracksCatalogChangesWithoutLoadingOfflineUsers() {
+        assertNull(CurrentTag.lookup(playerId, tags));
+        verify(users, never()).loadUser(any(UUID.class));
+        when(users.getUser(playerId)).thenReturn(user);
+        MetaNode selection = vipSelection();
+        when(data.toCollection()).thenReturn(List.of(selection));
+        assertEquals("vip", CurrentTag.lookup(playerId, tags).id());
+        tags.replace(Map.of("vip", new Tag("New", null)));
+        assertEquals("New", CurrentTag.lookup(playerId, tags).tag().prefix);
+        tags.replace(Map.of());
+        assertNull(CurrentTag.lookup(playerId, tags));
+    }
+
+    @Test
+    void unassignNeverTouchesPrefixOrOtherMetadata() throws Exception {
+        loadedUser.complete(user);
+        MetaNode selection = vipSelection();
+        MetaNode unrelated = mock(MetaNode.class);
+        PrefixNode prefix = mock(PrefixNode.class);
+        doAnswer(call -> {
+            Predicate<net.luckperms.api.node.Node> remove = call.getArgument(0);
+            assertTrue(remove.test(selection));
+            assertFalse(remove.test(prefix));
+            assertFalse(remove.test(unrelated));
+            return null;
+        }).when(data).clear(any(Predicate.class));
+        commands.execute("tags unassign", this);
+        assertEquals(List.of("save"), events);
     }
 
     private void assertFailureReported(Throwable expected) {

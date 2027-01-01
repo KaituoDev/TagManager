@@ -3,7 +3,7 @@
 	"id": "tag-manager",
 	"version": "${version}",
 	"name": "Tag Manager",
-	"description": "Manage the prefixes in LuckPerms as Tags.",
+	"description": "Manage selectable tags and expose them through Text Placeholder API.",
 	"authors": [
 		"LeChocolatChaud"
 	],

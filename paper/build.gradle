@@ -6,6 +6,10 @@ plugins {
 repositories {
     mavenCentral()
     maven {
+        url 'https://repo.helpch.at/releases/'
+        content { includeGroup 'me.clip' }
+    }
+    maven {
         url 'https://repo.papermc.io/repository/maven-public/'
         name 'papermc'
     }
@@ -14,6 +18,7 @@ repositories {
 dependencies {
     compileOnly 'io.papermc.paper:paper-api:26.2.build.+'
     compileOnly 'net.luckperms:api:5.5'
+    compileOnly('me.clip:placeholderapi:2.11.6') { transitive = false }
 
     implementation project(':common')
 }

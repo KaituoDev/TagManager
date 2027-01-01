@@ -18,10 +18,9 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.luckperms.api.LuckPermsProvider;
 import net.luckperms.api.model.user.User;
 import net.luckperms.api.model.user.UserManager;
-import net.luckperms.api.node.NodeType;
 import net.luckperms.api.node.matcher.NodeMatcher;
 import net.luckperms.api.node.types.PermissionNode;
-import net.luckperms.api.node.types.PrefixNode;
+import net.luckperms.api.node.types.MetaNode;
 import org.slf4j.Logger;
 
 import java.util.*;
@@ -64,6 +63,10 @@ public abstract class TagCommands<S> {
 
     /** Schedules game/platform API interactions on that platform's safe thread. */
     protected abstract Executor mainThreadExecutor();
+
+    /** Proxy implementations refresh connected backends after changes. */
+    protected void catalogChanged() {}
+    protected void userSaved(UUID player) {}
 
     public final void register(CommandDispatcher<S> dispatcher) {
         dispatcher.register(literal("tags").executes(this::ui)
@@ -202,6 +205,7 @@ public abstract class TagCommands<S> {
                 return;
             }
             config.replace(newTags);
+            catalogChanged();
             send(source, "<yellow>Tags reloaded (loaded " + config.tags.size() + " tags)");
         }, mainThreadExecutor());
         return Command.SINGLE_SUCCESS;
@@ -218,6 +222,7 @@ public abstract class TagCommands<S> {
     private int create(CommandContext<S> context, String description) throws CommandSyntaxException {
         String id = StringArgumentType.getString(context, "id"), format = StringArgumentType.getString(context, "format");
         if (config.tags.putIfAbsent(id, new Tag(format, description)) != null) throw error("Tag " + id + " already exists");
+        catalogChanged();
         send(context.getSource(), "Successfully created tag " + format + (description == null ? "" : "<reset> (" + description + "<reset>)") + " with id " + plain(id));
         return Command.SINGLE_SUCCESS;
     }
@@ -228,44 +233,39 @@ public abstract class TagCommands<S> {
         if (removed == null) throw error("No tag with id " + id + " exists");
         S source = context.getSource();
         CompletableFuture.allOf(namedWrites.pending(), writes.pending())
-                .thenCompose(ignored -> removeDeletedPrefix(removed))
+                .thenCompose(ignored -> removeDeletedSelections(id))
                 .whenCompleteAsync((ignored, failure) -> {
                     if (failure != null) {
                         config.tags.putIfAbsent(id, removed);
-                        logger.error("Failed to clean up prefixes for deleted tag {}", id, failure);
-                        send(source, "<red>Prefix cleanup failed. Check the server log and retry deleting " + plain(id));
+                        logger.error("Failed to clean up selections for deleted tag {}", id, failure);
+                        send(source, "<red>Selection cleanup failed. Check the server log and retry deleting " + plain(id));
                         return;
                     }
+                    catalogChanged();
                     send(source, "Successfully deleted tag " + removed.prefix + "<reset>, id " + plain(id));
                 }, mainThreadExecutor());
         return Command.SINGLE_SUCCESS;
     }
 
-    private CompletableFuture<Void> removeDeletedPrefix(Tag removed) {
-        String value = TagText.serializePrefix(removed);
-        // Existing assignments contain only the rendered prefix, not the tag ID.
-        if (config.tags.values().stream().anyMatch(tag -> TagText.serializePrefix(tag).equals(value))) {
-            logger.warn("Another tag has the same prefix. Leaving ambiguous assignments in place.");
-            return CompletableFuture.completedFuture(null);
-        }
-        PrefixNode prefix = PrefixNode.builder(value, 10).build();
-        return getUserManager().searchAll(NodeMatcher.key(prefix)).thenCompose(matches -> {
+    private CompletableFuture<Void> removeDeletedSelections(String tagId) {
+        MetaNode selection = CurrentTag.node(tagId);
+        return getUserManager().searchAll(NodeMatcher.key(selection)).thenCompose(matches -> {
             // Process one user at a time so a popular tag cannot flood the storage executor.
             CompletableFuture<Void> cleanup = CompletableFuture.completedFuture(null);
             for (var entry : matches.entrySet()) {
-                if (!entry.getValue().contains(prefix)) continue;
+                if (!entry.getValue().contains(selection)) continue;
                 UUID id = entry.getKey();
-                cleanup = cleanup.thenCompose(ignored -> writes.submit(id, () -> removeIfAssigned(id, prefix)));
+                cleanup = cleanup.thenCompose(ignored -> writes.submit(id, () -> removeIfAssigned(id, selection)));
             }
             return cleanup;
         });
     }
 
-    private CompletableFuture<Void> removeIfAssigned(UUID id, PrefixNode prefix) {
+    private CompletableFuture<Void> removeIfAssigned(UUID id, MetaNode selection) {
         return loadUser(id).thenCompose(user -> {
             // The player may have switched tags since the search.
-            if (!user.data().toCollection().contains(prefix)) return CompletableFuture.completedFuture(null);
-            user.data().remove(prefix);
+            if (!user.data().toCollection().contains(selection)) return CompletableFuture.completedFuture(null);
+            user.data().remove(selection);
             return saveAndNotify(user);
         });
     }
@@ -304,17 +304,9 @@ public abstract class TagCommands<S> {
             user.data().remove(permission);
             revoked.add(id == null ? TagOwnership.id(permission) : id);
         }
-        if (revoked.isEmpty()) return;
-        Map<String, Tag> remaining = TagOwnership.obtained(user, config.tags);
-        Set<String> retained = new HashSet<>();
-        remaining.values().forEach(tag -> retained.add(TagText.serializePrefix(tag)));
-        for (String removed : revoked) {
-            Tag tag = config.tags.get(removed);
-            if (tag == null) continue;
-            String value = TagText.serializePrefix(tag);
-            if (retained.contains(value)) continue;
-            PrefixNode prefix = PrefixNode.builder(value, 10).build();
-            if (user.data().toCollection().contains(prefix)) user.data().remove(prefix);
+        String current = CurrentTag.selectedId(user);
+        if (current != null && revoked.contains(current) && !ownsTag(user, current)) {
+            CurrentTag.clear(user);
         }
     }
 
@@ -343,13 +335,13 @@ public abstract class TagCommands<S> {
         Optional<UUID> player = playerId(context.getSource());
         if (player.isEmpty()) throw error("The unassign command without an assignee can only be run by a player");
         report(context.getSource(), modifyUser(player.orElseThrow(),
-                user -> true, this::clearAssignedTag, "Successfully unassigned all your tags", ""));
+                user -> true, CurrentTag::clear, "Successfully unassigned all your tags", ""));
         return Command.SINGLE_SUCCESS;
     }
 
     private int unassignPlayer(CommandContext<S> context) {
         String player = StringArgumentType.getString(context, "player");
-        modifyOfflineUser(context.getSource(), player, this::clearAssignedTag, name -> "Successfully unassigned all tags from " + plain(name));
+        modifyOfflineUser(context.getSource(), player, CurrentTag::clear, name -> "Successfully unassigned all tags from " + plain(name));
         return Command.SINGLE_SUCCESS;
     }
 
@@ -380,18 +372,17 @@ public abstract class TagCommands<S> {
     }
 
     private void assign(User user, String id) {
-        Tag tag = Objects.requireNonNull(config.tags.get(id), "Tag deleted before assignment");
-        PrefixNode prefix = PrefixNode.builder(TagText.serializePrefix(tag), 10).build();
-        clearAssignedTag(user);
-        user.data().add(prefix);
-    }
-
-    private void clearAssignedTag(User user) {
-        user.data().clear(node -> node.getType() == NodeType.PREFIX && ((PrefixNode) node).getPriority() >= 10);
+        if (!config.tags.containsKey(id)) throw new IllegalStateException("Tag deleted before assignment");
+        CurrentTag.assign(user, id);
     }
 
     private CompletableFuture<Void> saveAndNotify(User user) {
         return getUserManager().saveUser(user).thenRun(() -> {
+            try {
+                userSaved(user.getUniqueId());
+            } catch (RuntimeException failure) {
+                logger.warn("Saved tags but could not refresh placeholders", failure);
+            }
             try {
                 LuckPermsProvider.get().getMessagingService().ifPresent(service -> service.pushUserUpdate(user));
             } catch (RuntimeException failure) {

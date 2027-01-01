@@ -1,7 +1,8 @@
 # Tag Manager
 
-Tag Manager manages player chat prefixes as named tags stored in
-[LuckPerms](https://luckperms.net/). Tag text uses
+Tag Manager provides selectable player tags through placeholders.
+[LuckPerms](https://luckperms.net/) stores grants and the selected ID in
+the player's global `kaituotags.current` metadata. Tag text uses
 [MiniMessage](https://docs.advntr.dev/minimessage/format.html), and players can
 choose their obtained tags through Minecraft's native dialog UI or a chest menu.
 
@@ -17,6 +18,38 @@ The Paper Legacy build supports Paper 1.21.4 and later, starting with Java 21
 | Velocity | `TagManager-Velocity-<version>.jar` | Network-wide command, data, and dialog-forwarding owner |
 
 LuckPerms is required on every platform that runs Tag Manager.
+
+## Placeholders
+
+Fabric includes [Text Placeholder API](https://modrinth.com/mod/placeholder-api).
+Install [PlaceholderAPI](https://modrinth.com/plugin/placeholderapi) on each
+Paper or Paper Legacy server that needs placeholders. The expansion is
+built in. No separate expansion download is needed.
+
+| Value | Fabric | Paper and Paper Legacy |
+| --- | --- | --- |
+| Selected ID | `%tagmanager:id%` | `%tagmanager_id%` |
+| MiniMessage with hover description | `%tagmanager:minimessage%` | `%tagmanager_minimessage%` |
+| Legacy prefix | `%tagmanager:legacy_prefix%` | `%tagmanager_legacy_prefix%` |
+| Legacy description | `%tagmanager:legacy_description%` | `%tagmanager_legacy_description%` |
+
+Fabric returns a native component for MiniMessage. On Paper the chat plugin must
+parse MiniMessage after placeholder expansion to display the formatting and
+hover text. The two legacy fields are independent strings. Named colors use
+codes such as `&a`, and RGB colors use `&#12ABCD`. To get `&{#12ABCD}`, add
+`"legacyBracedHex": true` to the backend's `config.json` and restart it.
+
+Missing selections and missing descriptions produce empty strings. Placeholder
+requests only use loaded data and never load offline players from storage.
+To check the ID in Paper, run `/papi parse me %tagmanager_id%` after selecting a tag.
+
+### Upgrading from prefix-based releases
+
+Switch chat and display configurations from the LuckPerms prefix to the
+appropriate placeholder. Players with old assignments must select a tag once
+to store its ID. Existing LuckPerms prefixes are left untouched, even on
+unassign. Review old prefixes separately if another plugin still displays them.
+Update Velocity and its backends together in network mode.
 
 ## Installation
 
@@ -67,6 +100,12 @@ Velocity on `tag-manager:selection`, where the normal assignment commands check
 ownership and permissions. Use the updated Velocity artifact with Paper Legacy
 so these selection messages can be handled.
 
+Velocity sends the current ID and display text over `tag-manager:current`
+when a player connects or changes backend, after a successful save, and when
+the catalog changes. Backends cache the selection until it changes or the
+player leaves. Only use network mode behind a trusted Velocity proxy with
+direct client connections to backends blocked.
+
 After saving a grant, revoke, assignment or removal, Tag Manager requests a
 LuckPerms update for that player. For cross-server updates, configure shared
 LuckPerms storage and messaging on the proxy and backends. With messaging
@@ -95,7 +134,7 @@ Tag IDs are command words (no spaces). Prefixes and descriptions are parsed as
 MiniMessage, so escape untrusted text before writing it to the file. Use
 `/tags reload` after a manual edit.
 
-When assigned, a tag with a description is stored as
+The MiniMessage placeholder serializes a tag with a description as
 `<hover:show_text:'description'>prefix</hover>`, with the description escaped
 and the prefix's formatting enclosed by the hover tag.
 
@@ -119,7 +158,7 @@ descriptions are written in MiniMessage format the next time tags are saved.
 | `/tags grant <player> <id>` | Grant a tag | `kaituotags.command.grant` |
 | `/tags revoke <player> [id]` | Revoke one or all tags | `kaituotags.command.revoke` |
 | `/tags assign <id> [player]` | Assign a tag | `kaituotags.command.assign` when specifying a player |
-| `/tags unassign [player]` | Clear the assigned tag | `kaituotags.command.unassign` when specifying a player |
+| `/tags unassign [player]` | Clear the selected ID | `kaituotags.command.unassign` when specifying a player |
 
 Starting with 2.3.0, `grant` creates a global `kaituotags.tag.<id>` node
 without a server restriction. The selector, suggestions and assignment checks
@@ -128,13 +167,12 @@ For offline players, LuckPerms uses the server's static contexts. Direct grants
 from older releases with only `server=global` remain usable unless an active
 rule overrides them.
 
-`revoke` removes direct grants and unequips a matching prefix if the player
-has no remaining effective grant for it. Explicit denials are preserved.
-`delete` requires `kaituotags.command.delete` and searches LuckPerms storage
-for matching assignments, including offline players. Assignments contain the
-serialized prefix and priority, so an older prefix edited since assignment
-cannot be identified. If another registered tag has the same serialized
-prefix, cleanup is skipped and a warning is logged.
+`revoke` removes direct grants and clears the selected ID if the player loses
+their last effective grant for it. Explicit denials are preserved.
+`delete` requires `kaituotags.command.delete` and clears matching ID selections
+in LuckPerms storage, including those for offline players. Tags with identical
+display text remain independent. Reloading changed formatting updates the
+display without requiring players to select the tag again.
 
 Players can equip owned tags and clear their current tag without
 command permissions by omitting the player name. Server operators (or

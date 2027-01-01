@@ -1,6 +1,9 @@
 package fun.kaituo.tagmanager.fabric;
 
+import fun.kaituo.tagmanager.CurrentTag;
+import fun.kaituo.tagmanager.NetworkTags;
 import fun.kaituo.tagmanager.Tag;
+import fun.kaituo.tagmanager.TagPlaceholder;
 import fun.kaituo.tagmanager.TagDialogRequest;
 import fun.kaituo.tagmanager.TagDialogRequestCodec;
 import io.netty.buffer.Unpooled;
@@ -67,6 +70,25 @@ class NetworkMessagesTest {
             byte[] encoded = new byte[buffer.readableBytes()];
             buffer.readBytes(encoded);
             assertArrayEquals(proxyMessage, encoded);
+        } finally {
+            buffer.release();
+        }
+    }
+
+    @Test
+    void rendersProxySnapshotAndClearsItOnBackendSwitch() {
+        CurrentTag selected = new CurrentTag("vip", new Tag("<gold>VIP</gold>", "<#12abcd>Info</#12abcd>"));
+        RegistryFriendlyByteBuf buffer = buffer(NetworkTags.encode(PLAYER_ID, selected));
+        try {
+            NetworkTags current = new NetworkTags();
+            var payload = NetworkMessages.CurrentPayload.STREAM_CODEC.decode(buffer);
+            assertEquals(NetworkTags.CHANNEL, payload.type().id().toString());
+            assertTrue(current.receive(PLAYER_ID, payload.bytes()));
+            assertEquals("&6VIP", TagPlaceholder.LEGACY_PREFIX.text(current.apply(PLAYER_ID), false));
+            assertEquals("&{#12ABCD}Info", TagPlaceholder.LEGACY_DESCRIPTION.text(current.apply(PLAYER_ID), true));
+            assertNotNull(TagPlaceholder.MINIMESSAGE.component(current.apply(PLAYER_ID), false).hoverEvent());
+            current.remove(PLAYER_ID);
+            assertNull(current.apply(PLAYER_ID));
         } finally {
             buffer.release();
         }

@@ -58,6 +58,7 @@ public class Configuration {
     public CompletableFuture<Void> saveAsync() {
         ModConfig snapshot = new ModConfig();
         snapshot.network = modConfig.network;
+        snapshot.legacyBracedHex = modConfig.legacyBracedHex;
         return CompletableFuture.runAsync(() -> save(snapshot), WRITE_EXECUTOR);
     }
 
@@ -75,5 +76,6 @@ public class Configuration {
 
     public static class ModConfig {
         public boolean network = false;
+        public boolean legacyBracedHex = false;
     }
 }

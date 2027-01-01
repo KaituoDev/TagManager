@@ -6,6 +6,10 @@ plugins {
 repositories {
     mavenCentral()
     maven {
+        url 'https://repo.helpch.at/releases/'
+        content { includeGroup 'me.clip' }
+    }
+    maven {
         url 'https://repo.papermc.io/repository/maven-public/'
         name 'papermc'
     }
@@ -30,6 +34,9 @@ sourceSets.main.java {
 dependencies {
     compileOnly 'io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT'
     compileOnly 'net.luckperms:api:5.5'
+    testRuntimeOnly 'net.luckperms:api:5.5'
+    compileOnly('me.clip:placeholderapi:2.11.6') { transitive = false }
+    testImplementation('me.clip:placeholderapi:2.11.6') { transitive = false }
     implementation project(':common')
 
     testImplementation 'io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT'
