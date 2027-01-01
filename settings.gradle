@@ -14,8 +14,9 @@ rootProject.name = 'TagManager'
 
 include(
         'common',
-        'fabric',
-        'paper',
-        'paper-legacy',
+        'fabric-26.1.2',
+        'fabric-26.2',
+        'paper-1.21.4',
+        'paper-26.2',
         'velocity'
 )

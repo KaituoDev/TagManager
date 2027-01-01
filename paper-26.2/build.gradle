@@ -35,7 +35,7 @@ jar {
 }
 
 shadowJar {
-    archiveFileName = "TagManager-Paper-${rootProject.version}.jar"
+    archiveFileName = "TagManager-Paper-26.2-${rootProject.version}.jar"
     // Paper supplies Adventure. Bundling another copy risks linkage conflicts
     // with CommandSender and Paper's native dialog API.
     dependencies {

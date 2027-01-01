@@ -6,27 +6,28 @@ the player's global `kaituotags.current` metadata. Tag text uses
 [MiniMessage](https://docs.advntr.dev/minimessage/format.html), and players can
 choose their obtained tags through Minecraft's native dialog UI or a chest menu.
 
-Fabric targets Minecraft 26.1.2, while modern Paper and Velocity target Minecraft 26.2; all use Java 25.
-The Paper Legacy build supports Paper 1.21.4 and later, starting with Java 21
-(use the Java version required by your server).
+Choose one jar per server. The version immediately after Fabric or Paper is
+the Minecraft target. The final version is the Tag Manager release.
 
-| Platform | Distribution | Role |
-| --- | --- | --- |
-| Fabric | `TagManager-Fabric-<version>.jar` | Standalone backend or Velocity-connected backend |
-| Paper | `TagManager-Paper-<version>.jar` | Standalone backend or Velocity-connected backend |
-| Paper Legacy | `TagManager-Paper-Legacy-<version>.jar` | Chest-menu backend for Paper 1.21.4+ |
-| Velocity | `TagManager-Velocity-<version>.jar` | Network-wide command, data, and dialog-forwarding owner |
+| Gradle module | Distribution | Java | Role |
+| --- | --- | --- | --- |
+| `fabric-26.1.2` | `TagManager-Fabric-26.1.2-<version>.jar` | 25 | Native dialogs |
+| `fabric-26.2` | `TagManager-Fabric-26.2-<version>.jar` | 25 | Native dialogs |
+| `paper-1.21.4` | `TagManager-Paper-1.21.4-<version>.jar` | 21+ | Chest menu for Paper 1.21.4 and later |
+| `paper-26.2` | `TagManager-Paper-26.2-<version>.jar` | 25 | Native dialogs |
+| `velocity` | `TagManager-Velocity-<version>.jar` | 25 | Network commands, data and backend updates |
 
 LuckPerms is required on every platform that runs Tag Manager.
+All Fabric and Paper builds support standalone and network mode.
 
 ## Placeholders
 
 Fabric includes [Text Placeholder API](https://modrinth.com/mod/placeholder-api).
 Install [PlaceholderAPI](https://modrinth.com/plugin/placeholderapi) on each
-Paper or Paper Legacy server that needs placeholders. The expansion is
+Paper server that needs placeholders. The expansion is
 built in. No separate expansion download is needed.
 
-| Value | Fabric | Paper and Paper Legacy |
+| Value | Fabric | Paper (both builds) |
 | --- | --- | --- |
 | Selected ID | `%tagmanager:id%` | `%tagmanager_id%` |
 | MiniMessage with hover description | `%tagmanager:minimessage%` | `%tagmanager_minimessage%` |
@@ -64,9 +65,9 @@ directory. Leave `network` set to `false` (the default).
 In standalone mode, the backend registers `/tags`, owns its local `tags.json`,
 and opens dialogs directly.
 
-### Paper Legacy chest menu
+### Paper 1.21.4 chest menu
 
-Install `TagManager-Paper-Legacy-<version>.jar` and LuckPerms on Paper 1.21.4
+Install `TagManager-Paper-1.21.4-<version>.jar` and LuckPerms on Paper 1.21.4
 or later. Install only one Tag Manager Paper build per server. Both builds use
 the same `plugins/TagManager/config.json` and `tags.json` files.
 
@@ -82,7 +83,7 @@ menu without selecting a tag leaves the current assignment unchanged.
 ### Velocity network
 
 Install the Velocity artifact and LuckPerms on Velocity. Install the matching
-Fabric, Paper, or Paper Legacy artifact on every backend that should display tag UIs, then
+Fabric or Paper artifact on every backend that should display tag UIs, then
 set that backend's `config.json` to:
 
 ```json
@@ -95,9 +96,9 @@ Restart the backend after changing the setting. In this mode, Velocity owns
 `/tags` and its `tags.json`; backends do not register the command or store tag
 data. Velocity forwards dialog requests on the `tag-manager:dialog` plugin
 message channel to the player's current backend, which renders the dialog with
-its native API, or a chest menu on Paper Legacy. Legacy chest selections return to
+its native API, or a chest menu on the Paper 1.21.4 build. Chest selections return to
 Velocity on `tag-manager:selection`, where the normal assignment commands check
-ownership and permissions. Use the updated Velocity artifact with Paper Legacy
+ownership and permissions. Use the updated Velocity artifact with the Paper 1.21.4 build
 so these selection messages can be handled.
 
 Velocity sends the current ID and display text over `tag-manager:current`
@@ -189,7 +190,7 @@ For example:
 ## Building from source
 
 Use Java 25 to run Gradle, with Java 21 also installed for the shared and
-Paper Legacy tests, and run:
+Paper 1.21.4 tests, and run:
 
 ```sh
 ./gradlew :build
@@ -200,18 +201,20 @@ The root tasks provide a unified entry point:
 | Task | Purpose |
 | --- | --- |
 | `:build` | Build and check every module, then collect the installable jars |
-| `:jar` | Package all four builds and collect their installable jars |
+| `:jar` | Package all five builds and collect their installable jars |
 | `:clean` | Remove the root and every module's build outputs |
 
-The four installable jars are collected into the root `build/libs` directory.
+The five installable jars are collected into the root `build/libs` directory.
 Individual module artifacts remain in their own `build/libs` directories.
 `:common` contains the shared command, tag-storage,
 MiniMessage, and dialog-request abstractions; the platform modules supply the
 native command, threading, and dialog integrations.
 
-To build only Paper Legacy, run `./gradlew :paper-legacy:build`. Its installable
-jar is written to `paper-legacy/build/libs`. The shared module and Paper Legacy
-compile to Java 21 bytecode; the other platform modules compile to Java 25.
+To build a single target, run a task such as `./gradlew :fabric-26.1.2:build`
+or `./gradlew :paper-1.21.4:build`. Both Fabric modules compile the shared
+`fabric/src` sources and tests against their own dependency versions.
+The shared module and Paper 1.21.4 compile to Java 21 bytecode.
+The other platform modules compile to Java 25.
 
 ## License
 

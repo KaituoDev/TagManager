@@ -1,6 +1,10 @@
-plugins {
-    id 'net.fabricmc.fabric-loom' version "${loom_version}"
-    id 'com.github.gmazzo.buildconfig' version '6.0.10'
+// Both targets compile and test the same sources against their own Minecraft dependencies.
+sourceSets {
+    main {
+        java.srcDir rootProject.file('fabric/src/main/java')
+        resources.srcDir rootProject.file('fabric/src/main/resources')
+    }
+    test.java.srcDir rootProject.file('fabric/src/test/java')
 }
 
 buildConfig {
@@ -31,12 +35,12 @@ dependencies {
     compileOnly 'net.luckperms:api:5.5'
     testRuntimeOnly 'net.luckperms:api:5.5'
     implementation 'me.lucko:fabric-permissions-api:0.7.0'
-    implementation include('eu.pb4:placeholder-api:3.0.0+26.1')
-    implementation include('net.kyori:adventure-text-serializer-legacy:4.26.1')
+    implementation include("eu.pb4:placeholder-api:${project.placeholder_version}")
+    implementation include("net.kyori:adventure-text-serializer-legacy:${project.serializer_version}")
     // The platform module supplies the Fabric Audience bridge at runtime. Keep it
     // as a nested mod so servers do not need to install Adventure separately.
-    implementation 'net.kyori:adventure-platform-fabric:6.9.0'
-    include 'net.kyori:adventure-platform-fabric:6.9.0'
+    implementation "net.kyori:adventure-platform-fabric:${project.adventure_version}"
+    include "net.kyori:adventure-platform-fabric:${project.adventure_version}"
 
     implementation project(':common')
 
@@ -50,11 +54,11 @@ tasks.named('test') {
 }
 
 processResources {
-    def version = rootProject.version
-    inputs.property "version", version
+    def metadata = [version: rootProject.version, minecraft: project.minecraft_range, adventure: project.adventure_version]
+    inputs.properties(metadata)
 
     filesMatching("fabric.mod.json") {
-        expand "version": version
+        expand metadata
     }
 }
 
@@ -71,5 +75,5 @@ java {
 tasks.named('jar') {
     // Loom nests included mods into this jar, including Adventure's runtime mixins.
     from project(':common').sourceSets.main.output
-    archiveFileName = "TagManager-Fabric-${rootProject.version}.jar"
+    archiveFileName = "TagManager-Fabric-${project.minecraft_version}-${rootProject.version}.jar"
 }

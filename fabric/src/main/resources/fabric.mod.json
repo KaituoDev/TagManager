@@ -21,10 +21,10 @@
 	],
 	"depends": {
 		"fabricloader": ">=0.19.3",
-		"minecraft": "~26.1",
+		"minecraft": "${minecraft}",
 		"java": ">=25",
 		"fabric-api": "*",
-		"adventure-platform-fabric": ">=6.9.0",
+		"adventure-platform-fabric": ">=${adventure}",
 		"luckperms": ">=5.4.0",
 		"placeholder-api": "*",
 		"fabric-permissions-api-v0": "*"

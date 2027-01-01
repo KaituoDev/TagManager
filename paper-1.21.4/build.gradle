@@ -27,7 +27,7 @@ tasks.withType(JavaCompile).configureEach {
 // Share Paper's command, configuration and network adapters without linking
 // the native Dialog API, which is unavailable on Paper 1.21.4.
 sourceSets.main.java {
-    srcDir '../paper/src/main/java'
+    srcDir '../paper-26.2/src/main/java'
     exclude '**/TagManagerPlugin.java', '**/PaperTagDialogRenderer.java'
 }
 
@@ -64,7 +64,7 @@ jar {
 }
 
 shadowJar {
-    archiveFileName = "TagManager-Paper-Legacy-${rootProject.version}.jar"
+    archiveFileName = "TagManager-Paper-1.21.4-${rootProject.version}.jar"
     dependencies {
         exclude(dependency('net.kyori:.*:.*'))
         exclude(dependency('org.jspecify:jspecify:.*'))

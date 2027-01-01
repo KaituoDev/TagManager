@@ -23,7 +23,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
- * Minecraft 26.1.2 native-dialog implementation used by standalone Fabric servers.
+ * Native dialogs shared by both Fabric targets.
  */
 final class StandaloneTagDialogRenderer implements TagDialogRenderer {
     private final Supplier<MinecraftServer> server;
