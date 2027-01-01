@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 
 public final class TagsMap {
@@ -31,11 +32,11 @@ public final class TagsMap {
     private static final Executor WRITE_EXECUTOR = command -> Thread.ofPlatform().name("tag-manager-write-", 0).start(command);
     private final File configFile;
     private final Logger logger;
-    public final HashMap<String, Tag> tags;
+    public volatile Map<String, Tag> tags;
 
     public TagsMap(File configFile, HashMap<String, Tag> tagsStorage, Logger logger) {
         this.configFile = configFile;
-        this.tags = tagsStorage;
+        this.tags = new ConcurrentHashMap<>(tagsStorage);
         this.logger = logger;
     }
 
@@ -71,8 +72,7 @@ public final class TagsMap {
 
     /** Must be invoked by the platform's main-thread executor. */
     public void replace(Map<String, Tag> newTags) {
-        tags.clear();
-        tags.putAll(newTags);
+        tags = new ConcurrentHashMap<>(newTags);
     }
 
     public void save() {

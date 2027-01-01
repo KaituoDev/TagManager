@@ -2,11 +2,13 @@ package fun.kaituo.tagmanager.velocity;
 
 import com.google.inject.Inject;
 import com.velocitypowered.api.plugin.Plugin;
+import com.velocitypowered.api.plugin.Dependency;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
 import com.velocitypowered.api.command.BrigadierCommand;
 import com.velocitypowered.api.command.CommandSource;
+import com.velocitypowered.api.event.PostOrder;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
@@ -21,13 +23,15 @@ import fun.kaituo.tagmanager.TagSelectionRequest;
 import fun.kaituo.tagmanager.TagSelectionRequestCodec;
 import fun.kaituo.tagmanager.Tag;
 import fun.kaituo.tagmanager.TagsMap;
+import net.luckperms.api.LuckPermsProvider;
 import org.slf4j.Logger;
 
 import java.io.File;
 import java.nio.file.Path;
 import java.util.HashMap;
 
-@Plugin(id = BuildConstants.ID, name = "Tag Manager", version = BuildConstants.VERSION, authors = {"LeChocolatChaud"})
+@Plugin(id = BuildConstants.ID, name = "Tag Manager", version = BuildConstants.VERSION, authors = {"LeChocolatChaud"},
+        dependencies = @Dependency(id = "luckperms"))
 public class TagManager {
     private static final MinecraftChannelIdentifier SELECTION_CHANNEL = MinecraftChannelIdentifier.from(TagSelectionRequestCodec.CHANNEL);
 
@@ -44,6 +48,13 @@ public class TagManager {
         File configFile = new File(dataDirectory.toFile(), "tags.json");
         this.config = new TagsMap(configFile, tags, logger);
         config.load();
+    }
+
+    @Subscribe(order = PostOrder.LAST)
+    public void checkMessaging(ProxyInitializeEvent event) {
+        if (LuckPermsProvider.get().getMessagingService().isEmpty()) {
+            logger.warn("LuckPerms messaging is disabled. Tag changes will save, but backends may display stale prefixes until they refresh.");
+        }
     }
 
     @Subscribe

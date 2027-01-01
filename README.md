@@ -70,7 +70,9 @@ so these selection messages can be handled.
 After saving a grant, revoke, assignment or removal, Tag Manager requests a
 LuckPerms update for that player. For cross-server updates, configure shared
 LuckPerms storage and messaging on the proxy and backends. With messaging
-disabled, changes still save but Tag Manager cannot broadcast them.
+disabled, changes still save but Tag Manager cannot broadcast them. Velocity
+logs a warning at startup if the LuckPerms messaging service is unavailable.
+Updates for a player are queued in order within each Tag Manager instance.
 
 ## Tag configuration
 
@@ -113,14 +115,28 @@ descriptions are written in MiniMessage format the next time tags are saved.
 | `/tags listall` | Show every registered tag | `kaituotags.command.listall` |
 | `/tags reload` | Reload `tags.json` | `kaituotags.command.reload` |
 | `/tags create <id> <format> [description]` | Create a tag | `kaituotags.command.create` |
-| `/tags delete <id>` | Delete a tag | `kaituotags.command.create` |
+| `/tags delete <id>` | Delete a tag | `kaituotags.command.delete` |
 | `/tags grant <player> <id>` | Grant a tag | `kaituotags.command.grant` |
 | `/tags revoke <player> [id]` | Revoke one or all tags | `kaituotags.command.revoke` |
 | `/tags assign <id> [player]` | Assign a tag | `kaituotags.command.assign` when specifying a player |
 | `/tags unassign [player]` | Clear the assigned tag | `kaituotags.command.unassign` when specifying a player |
 
-`grant` creates `kaituotags.tag.<id>` with LuckPerms context
-`server=global`. Players can equip owned tags and clear their current tag without
+Starting with 2.3.0, `grant` creates a global `kaituotags.tag.<id>` node
+without a server restriction. The selector, suggestions and assignment checks
+use the player's active LuckPerms permissions and inheritance contexts.
+For offline players, LuckPerms uses the server's static contexts. Direct grants
+from older releases with only `server=global` remain usable unless an active
+rule overrides them.
+
+`revoke` removes direct grants and unequips a matching prefix if the player
+has no remaining effective grant for it. Explicit denials are preserved.
+`delete` requires `kaituotags.command.delete` and searches LuckPerms storage
+for matching assignments, including offline players. Assignments contain the
+serialized prefix and priority, so an older prefix edited since assignment
+cannot be identified. If another registered tag has the same serialized
+prefix, cleanup is skipped and a warning is logged.
+
+Players can equip owned tags and clear their current tag without
 command permissions by omitting the player name. Server operators (or
 Velocity users with `kaituotags.admin`) may assign any registered tag.
 

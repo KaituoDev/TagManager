@@ -8,11 +8,21 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.luckperms.api.LuckPerms;
 import net.luckperms.api.LuckPermsProvider;
+import net.luckperms.api.cacheddata.CachedDataManager;
+import net.luckperms.api.cacheddata.CachedPermissionData;
+import net.luckperms.api.context.ImmutableContextSet;
 import net.luckperms.api.messaging.MessagingService;
 import net.luckperms.api.model.data.NodeMap;
-import net.luckperms.api.model.group.GroupManager;
 import net.luckperms.api.model.user.User;
 import net.luckperms.api.model.user.UserManager;
+import net.luckperms.api.node.NodeBuilderRegistry;
+import net.luckperms.api.node.NodeType;
+import net.luckperms.api.node.matcher.NodeMatcher;
+import net.luckperms.api.node.matcher.NodeMatcherFactory;
+import net.luckperms.api.node.types.PermissionNode;
+import net.luckperms.api.node.types.PrefixNode;
+import net.luckperms.api.query.QueryOptions;
+import net.luckperms.api.util.Tristate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,6 +38,7 @@ import java.util.concurrent.Executor;
 import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 class TagCommandsTest {
     private final UUID playerId = UUID.randomUUID();
@@ -41,42 +52,46 @@ class TagCommandsTest {
     private Field providerInstance;
     private Object previousProvider;
     private Logger logger;
+    private final UserManager users = mock(UserManager.class);
+    private final LuckPerms api = mock(LuckPerms.class);
+    private final User user = mock(User.class);
+    private final NodeMap data = mock(NodeMap.class);
+    private final QueryOptions active = mock(QueryOptions.class);
+    private final CachedPermissionData permissions = mock(CachedPermissionData.class);
+    private final TagsMap tags = new TagsMap(new File("unused-tags.json"), new HashMap<>(), null);
+    private final CommandDispatcher<Object> commands = new CommandDispatcher<>();
 
     @BeforeEach
     void setUp() throws ReflectiveOperationException {
         loadedUser = new CompletableFuture<>();
-        UserManager users = stub(UserManager.class, (proxy, method, args) -> {
-            if (method.getName().equals("loadUser")) {
-                assertEquals(playerId, args[0]);
-                return loadedUser;
-            }
-            if (method.getName().equals("saveUser")) {
-                assertSame(loadedUser.join(), args[0]);
-                events.add("save");
-                return saved;
-            }
-            throw new AssertionError(method);
+        when(users.loadUser(playerId)).thenReturn(loadedUser);
+        when(users.lookupUniqueId("TestPlayer")).thenReturn(CompletableFuture.completedFuture(playerId));
+        when(users.saveUser(user)).thenAnswer(call -> {
+            events.add("save");
+            return saved;
         });
-        GroupManager groups = stub(GroupManager.class, (proxy, method, args) -> {
-            throw new AssertionError(method);
-        });
-        LuckPerms api = stub(LuckPerms.class, (proxy, method, args) -> switch (method.getName()) {
-            case "getUserManager" -> users;
-            case "getGroupManager" -> groups;
-            case "getMessagingService" -> messaging;
-            default -> throw new AssertionError(method);
-        });
+        when(api.getUserManager()).thenReturn(users);
+        when(api.getMessagingService()).thenAnswer(call -> messaging);
+        when(user.data()).thenReturn(data);
+        when(user.getQueryOptions()).thenReturn(active);
+        CachedDataManager cache = mock(CachedDataManager.class);
+        when(user.getCachedData()).thenReturn(cache);
+        when(cache.getPermissionData(active)).thenReturn(permissions);
+        when(permissions.checkPermission(anyString())).thenReturn(Tristate.UNDEFINED);
         providerInstance = LuckPermsProvider.class.getDeclaredField("instance");
         providerInstance.setAccessible(true);
         previousProvider = providerInstance.get(null);
         providerInstance.set(null, api);
         logger = stub(Logger.class, (proxy, method, args) -> {
+            if (method.getName().equals("warn")) return null;
             if (method.getName().equals("error")) {
                 failures.add((Throwable) args[args.length - 1]);
                 return null;
             }
             throw new AssertionError(method);
         });
+        tags.tags.put("vip", new Tag("VIP", null));
+        new TestCommands(tags, requests::add).register(commands);
     }
 
     @AfterEach
@@ -89,7 +104,7 @@ class TagCommandsTest {
         runTags(requests::add);
         assertTrue(requests.isEmpty());
 
-        loadedUser.complete(emptyUser());
+        loadedUser.complete(user);
 
         assertEquals(1, requests.size());
         assertEquals(TagDialogRequest.Type.TAG_SELECTOR, requests.getFirst().type());
@@ -103,7 +118,7 @@ class TagCommandsTest {
         NoClassDefFoundError missingBridge = new NoClassDefFoundError("MinecraftServerAudiences");
         runTags(request -> { throw missingBridge; });
 
-        loadedUser.complete(emptyUser());
+        loadedUser.complete(user);
 
         assertFailureReported(missingBridge);
     }
@@ -146,7 +161,7 @@ class TagCommandsTest {
             protected Predicate<Object> checkPermission(String permission) { return source -> false; }
         }.register(dispatcher);
         Object player = new Object();
-        loadPlayerWithMutableData();
+        loadedUser.complete(user);
         assertEquals(1, dispatcher.execute("tags assign vip", player));
         assertEquals("You don't have the tag vip",
                 PlainTextComponentSerializer.plainText().serialize(messages.getLast()));
@@ -161,18 +176,6 @@ class TagCommandsTest {
         }
     }
 
-    private void loadPlayerWithMutableData() {
-        NodeMap data = stub(NodeMap.class, (proxy, method, args) -> {
-            if (method.getName().equals("clear")) return true;
-            throw new AssertionError(method);
-        });
-        loadedUser.complete(stub(User.class, (proxy, method, args) -> switch (method.getName()) {
-            case "getNodes" -> List.of();
-            case "data" -> data;
-            default -> throw new AssertionError(method);
-        }));
-    }
-
     @Test
     void broadcastsOnlyAfterSuccessfulSave() throws Exception {
         messaging = Optional.of(stub(MessagingService.class, (proxy, method, args) -> {
@@ -181,7 +184,7 @@ class TagCommandsTest {
             events.add("push");
             return null;
         }));
-        loadPlayerWithMutableData();
+        loadedUser.complete(user);
         CommandDispatcher<Object> dispatcher = new CommandDispatcher<>();
         new TestCommands(new TagsMap(new File("unused-tags.json"), new HashMap<>(), logger), requests::add)
                 .register(dispatcher);
@@ -194,6 +197,171 @@ class TagCommandsTest {
         dispatcher.execute("tags unassign", new Object());
         assertEquals(List.of("save", "push", "save"), events);
         assertEquals(1, failures.size());
+    }
+
+    private PermissionNode grantNode() {
+        PermissionNode grant = mock(PermissionNode.class);
+        ImmutableContextSet contexts = mock(ImmutableContextSet.class);
+        when(grant.getPermission()).thenReturn("kaituotags.tag.vip");
+        when(grant.getValue()).thenReturn(true);
+        when(grant.getContexts()).thenReturn(contexts);
+        when(contexts.isEmpty()).thenReturn(true);
+        when(active.satisfies(contexts)).thenReturn(true);
+        return grant;
+    }
+
+    private PrefixNode vipPrefix() {
+        NodeBuilderRegistry registry = mock(NodeBuilderRegistry.class);
+        PrefixNode.Builder builder = mock(PrefixNode.Builder.class, RETURNS_SELF);
+        PrefixNode prefix = mock(PrefixNode.class);
+        when(api.getNodeBuilderRegistry()).thenReturn(registry);
+        when(registry.forPrefix()).thenReturn(builder);
+        when(builder.build()).thenReturn(prefix);
+        return prefix;
+    }
+
+    @Test
+    void selectionUsesEffectivePermissionsAndActiveContexts() throws Exception {
+        loadedUser.complete(user);
+        PermissionNode node = grantNode();
+        when(user.resolveInheritedNodes(NodeType.PERMISSION, active)).thenReturn(List.of(node));
+        when(permissions.checkPermission("kaituotags.tag.vip")).thenReturn(Tristate.TRUE);
+        commands.execute("tags", this);
+        assertEquals(Set.of("vip"), requests.getLast().tags().keySet());
+        when(permissions.checkPermission("kaituotags.tag.vip")).thenReturn(Tristate.FALSE);
+        commands.execute("tags assign vip", this);
+        assertEquals("You don't have the tag vip", PlainTextComponentSerializer.plainText().serialize(messages.getLast()));
+        when(permissions.checkPermission("kaituotags.tag.vip")).thenReturn(Tristate.TRUE);
+        when(active.satisfies(node.getContexts())).thenReturn(false);
+        commands.execute("tags", this);
+        assertTrue(requests.getLast().tags().isEmpty());
+        when(active.satisfies(node.getContexts())).thenReturn(true);
+        when(node.getValue()).thenReturn(false);
+        commands.execute("tags", this);
+        assertTrue(requests.getLast().tags().isEmpty());
+        assertTrue(events.isEmpty());
+    }
+
+    @Test
+    void legacyGlobalGrantDoesNotOverrideAnActiveDenial() {
+        PermissionNode grant = grantNode();
+        var contexts = grant.getContexts();
+        when(contexts.size()).thenReturn(1);
+        when(contexts.contains("server", "global")).thenReturn(true);
+        when(user.getNodes(NodeType.PERMISSION)).thenReturn(List.of(grant));
+        assertTrue(TagOwnership.obtained(user, tags.tags).containsKey("vip"));
+        when(permissions.checkPermission("kaituotags.tag.vip")).thenReturn(Tristate.FALSE);
+        assertTrue(TagOwnership.obtained(user, tags.tags).isEmpty());
+    }
+
+    @Test
+    void revokeRemovesOnlyTheLostAssignmentAndPreservesDenials() throws Exception {
+        loadedUser.complete(user);
+        PermissionNode grant = grantNode();
+        PermissionNode denied = grantNode();
+        when(denied.getValue()).thenReturn(false);
+        PrefixNode prefix = vipPrefix();
+        when(data.toCollection()).thenReturn(List.of(grant, denied, prefix));
+        commands.execute("tags revoke TestPlayer vip", this);
+        verify(data).remove(grant);
+        verify(data).remove(prefix);
+        verify(data, never()).remove(denied);
+        assertEquals(List.of("save"), events);
+    }
+
+    @Test
+    void revokeAllKeepsAnAssignmentStillGrantedByAGroup() throws Exception {
+        loadedUser.complete(user);
+        PermissionNode grant = grantNode();
+        PermissionNode inherited = grantNode();
+        PrefixNode prefix = vipPrefix();
+        when(data.toCollection()).thenReturn(List.of(grant, prefix));
+        when(user.resolveInheritedNodes(NodeType.PERMISSION, active)).thenReturn(List.of(inherited));
+        when(permissions.checkPermission("kaituotags.tag.vip")).thenReturn(Tristate.TRUE);
+        commands.execute("tags revoke TestPlayer", this);
+        verify(data).remove(grant);
+        verify(data, never()).remove(prefix);
+        assertEquals(List.of("save"), events);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void deleteRequiresDeletePermissionAndCleansStoredPrefix() throws Exception {
+        CommandDispatcher<Object> createOnly = new CommandDispatcher<>();
+        new TestCommands(tags, requests::add) {
+            protected Predicate<Object> checkPermission(String permission) {
+                return source -> permission.equals("kaituotags.command.create");
+            }
+        }.register(createOnly);
+        assertThrows(CommandSyntaxException.class, () -> createOnly.execute("tags delete vip", this));
+        PrefixNode prefix = vipPrefix();
+        NodeMatcherFactory factory = mock(NodeMatcherFactory.class);
+        NodeMatcher<PrefixNode> matcher = mock(NodeMatcher.class);
+        when(api.getNodeMatcherFactory()).thenReturn(factory);
+        when(factory.key(prefix)).thenReturn(matcher);
+        when(users.searchAll(matcher)).thenReturn(CompletableFuture.completedFuture(Map.of(playerId, List.of(prefix))));
+        when(data.toCollection()).thenReturn(List.of(prefix));
+        commands.execute("tags delete vip", this);
+        assertTrue(messages.isEmpty());
+        loadedUser.complete(user);
+        verify(data).remove(prefix);
+        assertFalse(tags.tags.containsKey("vip"));
+        assertEquals(List.of("save"), events);
+    }
+
+    @Test
+    void laterCommandWaitsForSaveAndRecoversFromFailure() throws Exception {
+        loadedUser.complete(user);
+        PermissionNode grant = grantNode();
+        PrefixNode prefix = vipPrefix();
+        when(user.resolveInheritedNodes(NodeType.PERMISSION, active)).thenReturn(List.of(grant));
+        when(permissions.checkPermission("kaituotags.tag.vip")).thenReturn(Tristate.TRUE);
+        CompletableFuture<Void> first = new CompletableFuture<>();
+        saved = first;
+        commands.execute("tags assign vip", this);
+        commands.execute("tags unassign", this);
+        verify(data).add(prefix);
+        assertEquals(List.of("save"), events);
+        saved = CompletableFuture.completedFuture(null);
+        first.completeExceptionally(new RuntimeException("unavailable"));
+        assertEquals(List.of("save", "save"), events);
+        assertEquals(1, failures.size());
+    }
+
+    @Test
+    void namedCommandsAreOrderedBeforeOfflineLookup() throws Exception {
+        loadedUser.complete(user);
+        CompletableFuture<UUID> lookup = new CompletableFuture<>();
+        when(users.lookupUniqueId("TestPlayer")).thenReturn(lookup);
+        when(users.lookupUniqueId("testplayer")).thenReturn(CompletableFuture.completedFuture(playerId));
+        commands.execute("tags unassign TestPlayer", this);
+        commands.execute("tags unassign testplayer", this);
+        verify(users, never()).lookupUniqueId("testplayer");
+        assertTrue(events.isEmpty());
+        lookup.complete(playerId);
+        assertEquals(List.of("save", "save"), events);
+    }
+
+    @Test
+    void databaseSearchFailureRestoresTagForRetry() throws Exception {
+        PrefixNode prefix = vipPrefix();
+        NodeMatcherFactory factory = mock(NodeMatcherFactory.class);
+        when(api.getNodeMatcherFactory()).thenReturn(factory);
+        when(factory.key(prefix)).thenThrow(new IllegalStateException("search unavailable"));
+        commands.execute("tags delete vip", this);
+        assertTrue(tags.tags.containsKey("vip"));
+        assertEquals(1, failures.size());
+        assertTrue(events.isEmpty());
+    }
+
+    @Test
+    void deletingSharedPrefixDoesNotEraseAmbiguousAssignments() throws Exception {
+        tags.tags.put("second", new Tag("VIP", null));
+        commands.execute("tags delete vip", this);
+        assertFalse(tags.tags.containsKey("vip"));
+        assertTrue(tags.tags.containsKey("second"));
+        verify(users, never()).searchAll(any());
+        assertTrue(events.isEmpty());
     }
 
     private void assertFailureReported(Throwable expected) {
@@ -211,13 +379,6 @@ class TagCommandsTest {
         CommandDispatcher<Object> dispatcher = new CommandDispatcher<>();
         new TestCommands(tags, renderer).register(dispatcher);
         assertEquals(1, dispatcher.execute("tags", new Object()));
-    }
-
-    private static User emptyUser() {
-        return stub(User.class, (proxy, method, args) -> {
-            if (method.getName().equals("getNodes")) return List.of();
-            throw new AssertionError(method);
-        });
     }
 
     private static <T> T stub(Class<T> type, InvocationHandler handler) {

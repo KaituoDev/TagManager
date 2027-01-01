@@ -16,16 +16,12 @@ import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.luckperms.api.LuckPermsProvider;
-import net.luckperms.api.context.DefaultContextKeys;
-import net.luckperms.api.model.PermissionHolder;
-import net.luckperms.api.model.group.Group;
-import net.luckperms.api.model.group.GroupManager;
 import net.luckperms.api.model.user.User;
 import net.luckperms.api.model.user.UserManager;
 import net.luckperms.api.node.NodeType;
+import net.luckperms.api.node.matcher.NodeMatcher;
 import net.luckperms.api.node.types.PermissionNode;
 import net.luckperms.api.node.types.PrefixNode;
-import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 
 import java.util.*;
@@ -43,6 +39,8 @@ public abstract class TagCommands<S> {
     private final Logger logger;
     private final TagsMap config;
     private final TagDialogRenderer dialogs;
+    private final WriteQueue<String> namedWrites = new WriteQueue<>();
+    private final WriteQueue<UUID> writes = new WriteQueue<>();
 
     protected TagCommands(TagsMap config, Logger logger, TagDialogRenderer dialogs) {
         this.config = config;
@@ -74,7 +72,7 @@ public abstract class TagCommands<S> {
                 .then(literal("listall").requires(checkPermission("kaituotags.command.listall")).executes(this::listAll))
                 .then(literal("reload").requires(checkPermission("kaituotags.command.reload")).executes(this::reload))
                 .then(literal("create").requires(checkPermission("kaituotags.command.create")).then(argument("id", StringArgumentType.word()).then(argument("format", StringArgumentType.string()).executes(this::createWithFormat).then(argument("description", StringArgumentType.greedyString()).executes(this::createWithFormatDesc)))))
-                .then(literal("delete").requires(checkPermission("kaituotags.command.create")).then(argument("id", StringArgumentType.word()).suggests(this::suggestAllTagIds).executes(this::delete)))
+                .then(literal("delete").requires(checkPermission("kaituotags.command.delete")).then(argument("id", StringArgumentType.word()).suggests(this::suggestAllTagIds).executes(this::delete)))
                 .then(literal("grant").requires(checkPermission("kaituotags.command.grant")).then(argument("player", StringArgumentType.word()).suggests(this::suggestAllPlayerNames).then(argument("id", StringArgumentType.word()).suggests(this::suggestAllTagIds).executes(this::grant))))
                 .then(literal("revoke").requires(checkPermission("kaituotags.command.revoke")).then(argument("player", StringArgumentType.word()).suggests(this::suggestAllPlayerNames).executes(this::revokeAll).then(argument("id", StringArgumentType.word()).suggests(this::suggestObtainedTagIds).executes(this::revokeOne))))
                 .then(literal("assign").then(argument("id", StringArgumentType.word()).suggests(this::suggestObtainedTagIds).executes(this::assignSelf).then(argument("player", StringArgumentType.word()).requires(checkPermission("kaituotags.command.assign")).suggests(this::suggestAllPlayerNames).executes(this::assignPlayer))))
@@ -124,8 +122,8 @@ public abstract class TagCommands<S> {
         S source = context.getSource();
         Optional<UUID> player = playerId(source);
         if (isOperator(source) || player.isEmpty()) return suggestAllTagIds(context, builder);
-        return getUserManager().loadUser(player.orElseThrow())
-                .thenCompose(user -> suggest(getUserObtainedTags(user).entrySet(), builder, Map.Entry::getKey, e -> e.getValue().prefix));
+        return loadUser(player.orElseThrow())
+                .thenCompose(user -> suggest(TagOwnership.obtained(user, config.tags).entrySet(), builder, Map.Entry::getKey, e -> e.getValue().prefix));
     }
 
     private CompletableFuture<Suggestions> suggestAllPlayerNames(CommandContext<S> context, SuggestionsBuilder builder) {
@@ -136,8 +134,8 @@ public abstract class TagCommands<S> {
         S source = context.getSource();
         Optional<UUID> player = playerId(source);
         if (player.isEmpty()) return usage(context);
-        getUserManager().loadUser(player.orElseThrow())
-                .thenAcceptAsync(user -> dialogs.showTagSelector(player.orElseThrow(), Map.copyOf(getUserObtainedTags(user))), mainThreadExecutor())
+        loadUser(player.orElseThrow())
+                .thenAcceptAsync(user -> dialogs.showTagSelector(player.orElseThrow(), Map.copyOf(TagOwnership.obtained(user, config.tags))), mainThreadExecutor())
                 .exceptionally(failure -> {
                     logger.error("Failed to open tag selector for {}", player.orElseThrow(), failure);
                     mainThreadExecutor().execute(() -> send(source, "<red>Failed to open tag selector; see the server log for details."));
@@ -167,12 +165,12 @@ public abstract class TagCommands<S> {
         S source = context.getSource();
         Optional<UUID> player = playerId(source);
         if (player.isEmpty()) throw error("The list command can only be run by a player!");
-        getUserManager().loadUser(player.orElseThrow()).whenCompleteAsync((user, failure) -> {
+        loadUser(player.orElseThrow()).whenCompleteAsync((user, failure) -> {
             if (user == null || failure != null) {
                 send(source, "<red>The list command can only be run by a player!");
                 return;
             }
-            Map<String, Tag> tags = getUserObtainedTags(user);
+            Map<String, Tag> tags = TagOwnership.obtained(user, config.tags);
             if (tags.isEmpty()) {
                 send(source, "You have no obtained tags");
                 return;
@@ -219,8 +217,7 @@ public abstract class TagCommands<S> {
 
     private int create(CommandContext<S> context, String description) throws CommandSyntaxException {
         String id = StringArgumentType.getString(context, "id"), format = StringArgumentType.getString(context, "format");
-        if (config.tags.containsKey(id)) throw error("Tag " + id + " already exists");
-        config.tags.put(id, new Tag(format, description));
+        if (config.tags.putIfAbsent(id, new Tag(format, description)) != null) throw error("Tag " + id + " already exists");
         send(context.getSource(), "Successfully created tag " + format + (description == null ? "" : "<reset> (" + description + "<reset>)") + " with id " + plain(id));
         return Command.SINGLE_SUCCESS;
     }
@@ -229,39 +226,96 @@ public abstract class TagCommands<S> {
         String id = StringArgumentType.getString(context, "id");
         Tag removed = config.tags.remove(id);
         if (removed == null) throw error("No tag with id " + id + " exists");
-        send(context.getSource(), "Successfully deleted tag " + removed.prefix + "<reset>, id " + plain(id));
+        S source = context.getSource();
+        CompletableFuture.allOf(namedWrites.pending(), writes.pending())
+                .thenCompose(ignored -> removeDeletedPrefix(removed))
+                .whenCompleteAsync((ignored, failure) -> {
+                    if (failure != null) {
+                        config.tags.putIfAbsent(id, removed);
+                        logger.error("Failed to clean up prefixes for deleted tag {}", id, failure);
+                        send(source, "<red>Prefix cleanup failed. Check the server log and retry deleting " + plain(id));
+                        return;
+                    }
+                    send(source, "Successfully deleted tag " + removed.prefix + "<reset>, id " + plain(id));
+                }, mainThreadExecutor());
         return Command.SINGLE_SUCCESS;
+    }
+
+    private CompletableFuture<Void> removeDeletedPrefix(Tag removed) {
+        String value = TagText.serializePrefix(removed);
+        // Existing assignments contain only the rendered prefix, not the tag ID.
+        if (config.tags.values().stream().anyMatch(tag -> TagText.serializePrefix(tag).equals(value))) {
+            logger.warn("Another tag has the same prefix. Leaving ambiguous assignments in place.");
+            return CompletableFuture.completedFuture(null);
+        }
+        PrefixNode prefix = PrefixNode.builder(value, 10).build();
+        return getUserManager().searchAll(NodeMatcher.key(prefix)).thenCompose(matches -> {
+            // Process one user at a time so a popular tag cannot flood the storage executor.
+            CompletableFuture<Void> cleanup = CompletableFuture.completedFuture(null);
+            for (var entry : matches.entrySet()) {
+                if (!entry.getValue().contains(prefix)) continue;
+                UUID id = entry.getKey();
+                cleanup = cleanup.thenCompose(ignored -> writes.submit(id, () -> removeIfAssigned(id, prefix)));
+            }
+            return cleanup;
+        });
+    }
+
+    private CompletableFuture<Void> removeIfAssigned(UUID id, PrefixNode prefix) {
+        return loadUser(id).thenCompose(user -> {
+            // The player may have switched tags since the search.
+            if (!user.data().toCollection().contains(prefix)) return CompletableFuture.completedFuture(null);
+            user.data().remove(prefix);
+            return saveAndNotify(user);
+        });
     }
 
     private int grant(CommandContext<S> context) throws CommandSyntaxException {
         String player = StringArgumentType.getString(context, "player");
         String id = requiredTag(context);
-        modifyOfflineUser(context.getSource(), player, user -> user.data().add(PermissionNode.builder("kaituotags.tag." + id)
-                        .withContext(DefaultContextKeys.SERVER_KEY, "global")
-                        .build()),
-                playerName -> "Successfully granted tag " + config.tags.get(id).prefix + "<reset> to " + plain(playerName));
+        Tag tag = config.tags.get(id);
+        modifyOfflineUser(context.getSource(), player, user -> {
+            if (config.tags.get(id) != tag) throw new IllegalStateException("Tag changed before grant: " + id);
+            user.data().add(PermissionNode.builder(TagOwnership.PERMISSION + id).build());
+        }, name -> "Successfully granted tag " + tag.prefix + "<reset> to " + plain(name));
         return Command.SINGLE_SUCCESS;
     }
 
     private int revokeAll(CommandContext<S> context) {
         String player = StringArgumentType.getString(context, "player");
-        modifyOfflineUser(context.getSource(), player, user -> user.data().clear(node -> node.getType() == NodeType.PERMISSION && tagNodeFilter((PermissionNode) node)),
+        modifyOfflineUser(context.getSource(), player, user -> revoke(user, null),
                 name -> "Successfully revoked all tags granted to " + plain(name));
         return Command.SINGLE_SUCCESS;
     }
 
     private int revokeOne(CommandContext<S> context) throws CommandSyntaxException {
         String player = StringArgumentType.getString(context, "player"), id = requiredTag(context);
-        modifyOfflineUser(context.getSource(), player, user -> {
-            user.data().remove(PermissionNode.builder("kaituotags.tag." + id)
-                    .withContext(DefaultContextKeys.SERVER_KEY, "global")
-                    .build());
-            // Retain compatibility with grants created before the explicit context.
-            user.data().remove(PermissionNode.builder("kaituotags.tag." + id).build());
-            user.data().remove(PermissionNode.builder("eternaltags.tag." + id).build());
-            user.data().remove(PermissionNode.builder("deluxetags.tag." + id).build());
-        }, name -> "Successfully revoked tag " + plain(id) + " from " + plain(name));
+        modifyOfflineUser(context.getSource(), player, user -> revoke(user, id),
+                name -> "Successfully revoked tag " + plain(id) + " from " + plain(name));
         return Command.SINGLE_SUCCESS;
+    }
+
+    private void revoke(User user, String id) {
+        Set<String> revoked = new HashSet<>();
+        for (var node : List.copyOf(user.data().toCollection())) {
+            if (!(node instanceof PermissionNode permission) || !permission.getValue() || !TagOwnership.isTag(permission)) continue;
+            if (id != null && (!TagOwnership.matches(permission, id)
+                    || (!permission.getContexts().isEmpty() && !TagOwnership.legacyGrant(permission)))) continue;
+            user.data().remove(permission);
+            revoked.add(id == null ? TagOwnership.id(permission) : id);
+        }
+        if (revoked.isEmpty()) return;
+        Map<String, Tag> remaining = TagOwnership.obtained(user, config.tags);
+        Set<String> retained = new HashSet<>();
+        remaining.values().forEach(tag -> retained.add(TagText.serializePrefix(tag)));
+        for (String removed : revoked) {
+            Tag tag = config.tags.get(removed);
+            if (tag == null) continue;
+            String value = TagText.serializePrefix(tag);
+            if (retained.contains(value)) continue;
+            PrefixNode prefix = PrefixNode.builder(value, 10).build();
+            if (user.data().toCollection().contains(prefix)) user.data().remove(prefix);
+        }
     }
 
     private int assignSelf(CommandContext<S> context) throws CommandSyntaxException {
@@ -269,16 +323,16 @@ public abstract class TagCommands<S> {
         String id = requiredTag(context);
         Optional<UUID> player = playerId(source);
         if (player.isEmpty()) throw error("The assign command without an assignee can only be run by a player!");
-        modifyUser(source, CompletableFuture.completedFuture(player.orElseThrow()),
+        report(source, modifyUser(player.orElseThrow(),
                 user -> ownsTag(user, id) || isOperator(source), user -> assign(user, id),
-                "Successfully assigned tag " + plain(id) + " to you", "<red>You don't have the tag " + plain(id));
+                "Successfully assigned tag " + plain(id) + " to you", "<red>You don't have the tag " + plain(id)));
         return Command.SINGLE_SUCCESS;
     }
 
     private int assignPlayer(CommandContext<S> context) throws CommandSyntaxException {
         S source = context.getSource();
         String id = requiredTag(context), player = StringArgumentType.getString(context, "player");
-        modifyUser(source, getUserManager().lookupUniqueId(player),
+        modifyNamedUser(source, player,
                 user -> ownsTag(user, id) || isOperator(source), user -> assign(user, id),
                 "Successfully assigned tag " + plain(id) + " to " + plain(player),
                 "<red>The specified player doesn't have the tag " + plain(id));
@@ -288,8 +342,8 @@ public abstract class TagCommands<S> {
     private int unassignSelf(CommandContext<S> context) throws CommandSyntaxException {
         Optional<UUID> player = playerId(context.getSource());
         if (player.isEmpty()) throw error("The unassign command without an assignee can only be run by a player");
-        modifyUser(context.getSource(), CompletableFuture.completedFuture(player.orElseThrow()),
-                user -> true, this::clearAssignedTag, "Successfully unassigned all your tags", "");
+        report(context.getSource(), modifyUser(player.orElseThrow(),
+                user -> true, this::clearAssignedTag, "Successfully unassigned all your tags", ""));
         return Command.SINGLE_SUCCESS;
     }
 
@@ -309,76 +363,69 @@ public abstract class TagCommands<S> {
         return LuckPermsProvider.get().getUserManager();
     }
 
-    private static boolean tagNodeFilter(PermissionNode node) {
-        return node.getPermission().startsWith("kaituotags.tag") || node.getPermission().startsWith("eternaltags.tag") || node.getPermission().startsWith("deluxetags.tag");
+    private CompletableFuture<User> loadUser(UUID id) {
+        UserManager users = getUserManager();
+        User loaded = users.getUser(id);
+        return loaded == null ? users.loadUser(id) : CompletableFuture.completedFuture(loaded);
     }
 
-    private static String idFromTagNode(PermissionNode node) {
-        String[] parts = node.getPermission().split("\\.");
-        return parts.length == 0 ? null : parts[parts.length - 1];
+    private CompletableFuture<UUID> lookupPlayer(String name) {
+        UserManager users = getUserManager();
+        User loaded = users.getUser(name);
+        return loaded == null ? users.lookupUniqueId(name) : CompletableFuture.completedFuture(loaded.getUniqueId());
     }
 
     private boolean ownsTag(User user, String id) {
-        return getUserObtainedTags(user).containsKey(id);
+        return TagOwnership.obtained(user, config.tags).containsKey(id);
     }
 
     private void assign(User user, String id) {
+        Tag tag = Objects.requireNonNull(config.tags.get(id), "Tag deleted before assignment");
+        PrefixNode prefix = PrefixNode.builder(TagText.serializePrefix(tag), 10).build();
         clearAssignedTag(user);
-        Tag tag = config.tags.get(id);
-        user.data().add(PrefixNode.builder(TagText.serializePrefix(tag), 10).build());
+        user.data().add(prefix);
     }
 
     private void clearAssignedTag(User user) {
         user.data().clear(node -> node.getType() == NodeType.PREFIX && ((PrefixNode) node).getPriority() >= 10);
     }
 
-    private Map<String, Tag> getUserObtainedTags(@NonNull User user) {
-        Map<String, Tag> result = new LinkedHashMap<>();
-        GroupManager groups = LuckPermsProvider.get().getGroupManager();
-        Deque<PermissionHolder> pending = new ArrayDeque<>();
-        Set<String> visitedGroups = new HashSet<>();
-        pending.add(user);
-
-        while (!pending.isEmpty()) {
-            PermissionHolder holder = pending.removeFirst();
-            for (PermissionNode node : holder.getNodes(NodeType.PERMISSION)) {
-                if (!tagNodeFilter(node)) continue;
-                String id = idFromTagNode(node);
-                Tag tag = config.tags.get(id);
-                if (tag != null) result.put(id, tag);
+    private CompletableFuture<Void> saveAndNotify(User user) {
+        return getUserManager().saveUser(user).thenRun(() -> {
+            try {
+                LuckPermsProvider.get().getMessagingService().ifPresent(service -> service.pushUserUpdate(user));
+            } catch (RuntimeException failure) {
+                logger.warn("Saved tags but could not broadcast the LuckPerms user update", failure);
             }
-            for (var node : holder.getNodes(NodeType.INHERITANCE)) {
-                if (!node.getValue() || !visitedGroups.add(node.getGroupName())) continue;
-                Group group = groups.getGroup(node.getGroupName());
-                if (group != null) pending.addLast(group);
-            }
-        }
-        return result;
+        });
     }
 
     private void modifyOfflineUser(S source, String name, Consumer<User> change, Function<String, String> success) {
-        modifyUser(source, getUserManager().lookupUniqueId(name), user -> true, change, success.apply(name), "");
+        modifyNamedUser(source, name, user -> true, change, success.apply(name), "");
     }
 
-    private void modifyUser(S source, CompletableFuture<UUID> target, Predicate<User> allowed,
-                            Consumer<User> change, String success, String denied) {
-        UserManager users = getUserManager();
-        target.thenCompose(id -> users.loadUser(id)).thenComposeAsync(user -> {
+    private void modifyNamedUser(S source, String name, Predicate<User> allowed,
+                                 Consumer<User> change, String success, String denied) {
+        // Preserve submission order even when an offline name needs an asynchronous UUID lookup.
+        report(source, namedWrites.submit(name.toLowerCase(Locale.ROOT), () -> lookupPlayer(name)
+                .thenCompose(id -> modifyUser(id, allowed, change, success, denied))));
+    }
+
+    private CompletableFuture<String> modifyUser(UUID id, Predicate<User> allowed,
+                                                  Consumer<User> change, String success, String denied) {
+        if (id == null) return CompletableFuture.completedFuture("<red>Player not found in LuckPerms");
+        return writes.submit(id, () -> loadUser(id).thenComposeAsync(user -> {
             if (!allowed.test(user)) return CompletableFuture.completedFuture(denied);
             change.accept(user);
-            return users.saveUser(user).thenApply(ignored -> {
-                // Notify other servers only after the new data is available in storage.
-                try {
-                    LuckPermsProvider.get().getMessagingService().ifPresent(service -> service.pushUserUpdate(user));
-                } catch (RuntimeException failure) {
-                    logger.warn("Saved tags but could not broadcast the LuckPerms user update", failure);
-                }
-                return success;
-            });
-        }, mainThreadExecutor()).whenCompleteAsync((message, failure) -> {
+            return saveAndNotify(user).thenApply(ignored -> success);
+        }, mainThreadExecutor()));
+    }
+
+    private void report(S source, CompletableFuture<String> result) {
+        result.whenCompleteAsync((message, failure) -> {
             if (failure != null) {
                 logger.error("An exception occurred when modifying a LuckPerms user", failure);
-                send(source, "<red>An exception occurred when getting User from LuckPerms");
+                send(source, "<red>Failed to update tags in LuckPerms. Check the server log.");
             } else send(source, message);
         }, mainThreadExecutor());
     }
