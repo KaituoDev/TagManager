@@ -267,35 +267,29 @@ public abstract class TagCommands<S> {
     private int assignSelf(CommandContext<S> context) throws CommandSyntaxException {
         S source = context.getSource();
         String id = requiredTag(context);
-        Optional<String> player = playerName(source);
+        Optional<UUID> player = playerId(source);
         if (player.isEmpty()) throw error("The assign command without an assignee can only be run by a player!");
-        modifyOfflineUser(source, player.orElseThrow(), user -> {
-            if (!isOperator(source) && !ownsTag(user, id)) {
-                send(source, "<red>You don't have the tag " + plain(id));
-                return;
-            }
-            assign(user, id);
-        }, ignored -> "Successfully assigned tag " + plain(id) + " to you");
+        modifyUser(source, CompletableFuture.completedFuture(player.orElseThrow()),
+                user -> ownsTag(user, id) || isOperator(source), user -> assign(user, id),
+                "Successfully assigned tag " + plain(id) + " to you", "<red>You don't have the tag " + plain(id));
         return Command.SINGLE_SUCCESS;
     }
 
     private int assignPlayer(CommandContext<S> context) throws CommandSyntaxException {
         S source = context.getSource();
         String id = requiredTag(context), player = StringArgumentType.getString(context, "player");
-        modifyOfflineUser(source, player, user -> {
-            if (!isOperator(source) && !ownsTag(user, id)) {
-                send(source, "<red>The specified player doesn't have the tag " + plain(id));
-                return;
-            }
-            assign(user, id);
-        }, name -> "Successfully assigned tag " + plain(id) + " to " + plain(name));
+        modifyUser(source, getUserManager().lookupUniqueId(player),
+                user -> ownsTag(user, id) || isOperator(source), user -> assign(user, id),
+                "Successfully assigned tag " + plain(id) + " to " + plain(player),
+                "<red>The specified player doesn't have the tag " + plain(id));
         return Command.SINGLE_SUCCESS;
     }
 
     private int unassignSelf(CommandContext<S> context) throws CommandSyntaxException {
-        Optional<String> player = playerName(context.getSource());
+        Optional<UUID> player = playerId(context.getSource());
         if (player.isEmpty()) throw error("The unassign command without an assignee can only be run by a player");
-        modifyOfflineUser(context.getSource(), player.orElseThrow(), this::clearAssignedTag, ignored -> "Successfully unassigned all your tags");
+        modifyUser(context.getSource(), CompletableFuture.completedFuture(player.orElseThrow()),
+                user -> true, this::clearAssignedTag, "Successfully unassigned all your tags", "");
         return Command.SINGLE_SUCCESS;
     }
 
@@ -363,11 +357,29 @@ public abstract class TagCommands<S> {
     }
 
     private void modifyOfflineUser(S source, String name, Consumer<User> change, Function<String, String> success) {
-        getUserManager().lookupUniqueId(name).thenCompose(id -> getUserManager().modifyUser(id, change)).whenCompleteAsync((result, failure) -> {
+        modifyUser(source, getUserManager().lookupUniqueId(name), user -> true, change, success.apply(name), "");
+    }
+
+    private void modifyUser(S source, CompletableFuture<UUID> target, Predicate<User> allowed,
+                            Consumer<User> change, String success, String denied) {
+        UserManager users = getUserManager();
+        target.thenCompose(id -> users.loadUser(id)).thenComposeAsync(user -> {
+            if (!allowed.test(user)) return CompletableFuture.completedFuture(denied);
+            change.accept(user);
+            return users.saveUser(user).thenApply(ignored -> {
+                // Notify other servers only after the new data is available in storage.
+                try {
+                    LuckPermsProvider.get().getMessagingService().ifPresent(service -> service.pushUserUpdate(user));
+                } catch (RuntimeException failure) {
+                    logger.warn("Saved tags but could not broadcast the LuckPerms user update", failure);
+                }
+                return success;
+            });
+        }, mainThreadExecutor()).whenCompleteAsync((message, failure) -> {
             if (failure != null) {
                 logger.error("An exception occurred when modifying a LuckPerms user", failure);
                 send(source, "<red>An exception occurred when getting User from LuckPerms");
-            } else send(source, success.apply(name));
+            } else send(source, message);
         }, mainThreadExecutor());
     }
 

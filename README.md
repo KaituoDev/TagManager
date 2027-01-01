@@ -67,6 +67,11 @@ Velocity on `tag-manager:selection`, where the normal assignment commands check
 ownership and permissions. Use the updated Velocity artifact with Paper Legacy
 so these selection messages can be handled.
 
+After saving a grant, revoke, assignment or removal, Tag Manager requests a
+LuckPerms update for that player. For cross-server updates, configure shared
+LuckPerms storage and messaging on the proxy and backends. With messaging
+disabled, changes still save but Tag Manager cannot broadcast them.
+
 ## Tag configuration
 
 `tags.json` maps an ID to its display prefix and optional description:
@@ -111,11 +116,12 @@ descriptions are written in MiniMessage format the next time tags are saved.
 | `/tags delete <id>` | Delete a tag | `kaituotags.command.create` |
 | `/tags grant <player> <id>` | Grant a tag | `kaituotags.command.grant` |
 | `/tags revoke <player> [id]` | Revoke one or all tags | `kaituotags.command.revoke` |
-| `/tags assign <id> [player]` | Assign a tag | `kaituotags.command.assign` for another player |
-| `/tags unassign [player]` | Clear the assigned tag | `kaituotags.command.unassign` for another player |
+| `/tags assign <id> [player]` | Assign a tag | `kaituotags.command.assign` when specifying a player |
+| `/tags unassign [player]` | Clear the assigned tag | `kaituotags.command.unassign` when specifying a player |
 
 `grant` creates `kaituotags.tag.<id>` with LuckPerms context
-`server=global`. A player may assign a tag they own; server operators (or
+`server=global`. Players can equip owned tags and clear their current tag without
+command permissions by omitting the player name. Server operators (or
 Velocity users with `kaituotags.admin`) may assign any registered tag.
 
 For example:

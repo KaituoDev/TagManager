@@ -2,11 +2,14 @@ package fun.kaituo.tagmanager;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.Message;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.luckperms.api.LuckPerms;
 import net.luckperms.api.LuckPermsProvider;
+import net.luckperms.api.messaging.MessagingService;
+import net.luckperms.api.model.data.NodeMap;
 import net.luckperms.api.model.group.GroupManager;
 import net.luckperms.api.model.user.User;
 import net.luckperms.api.model.user.UserManager;
@@ -32,6 +35,9 @@ class TagCommandsTest {
     private final List<Component> messages = new ArrayList<>();
     private final List<Throwable> failures = new ArrayList<>();
     private CompletableFuture<User> loadedUser;
+    private CompletableFuture<Void> saved = CompletableFuture.completedFuture(null);
+    private final List<String> events = new ArrayList<>();
+    private Optional<MessagingService> messaging = Optional.empty();
     private Field providerInstance;
     private Object previousProvider;
     private Logger logger;
@@ -40,7 +46,15 @@ class TagCommandsTest {
     void setUp() throws ReflectiveOperationException {
         loadedUser = new CompletableFuture<>();
         UserManager users = stub(UserManager.class, (proxy, method, args) -> {
-            if (method.getName().equals("loadUser")) return loadedUser;
+            if (method.getName().equals("loadUser")) {
+                assertEquals(playerId, args[0]);
+                return loadedUser;
+            }
+            if (method.getName().equals("saveUser")) {
+                assertSame(loadedUser.join(), args[0]);
+                events.add("save");
+                return saved;
+            }
             throw new AssertionError(method);
         });
         GroupManager groups = stub(GroupManager.class, (proxy, method, args) -> {
@@ -49,6 +63,7 @@ class TagCommandsTest {
         LuckPerms api = stub(LuckPerms.class, (proxy, method, args) -> switch (method.getName()) {
             case "getUserManager" -> users;
             case "getGroupManager" -> groups;
+            case "getMessagingService" -> messaging;
             default -> throw new AssertionError(method);
         });
         providerInstance = LuckPermsProvider.class.getDeclaredField("instance");
@@ -119,6 +134,66 @@ class TagCommandsTest {
         assertEquals(registered, requests.getFirst().tags());
         assertFalse(loadedUser.isDone());
         assertTrue(failures.isEmpty());
+    }
+
+    @Test
+    void ordinaryPlayerMustOmitTargetAndStillNeedsOwnership() throws Exception {
+        HashMap<String, Tag> registered = new HashMap<>();
+        registered.put("vip", new Tag("VIP", null));
+        TagsMap tags = new TagsMap(new File("unused-tags.json"), registered, logger);
+        CommandDispatcher<Object> dispatcher = new CommandDispatcher<>();
+        new TestCommands(tags, requests::add) {
+            protected Predicate<Object> checkPermission(String permission) { return source -> false; }
+        }.register(dispatcher);
+        Object player = new Object();
+        loadPlayerWithMutableData();
+        assertEquals(1, dispatcher.execute("tags assign vip", player));
+        assertEquals("You don't have the tag vip",
+                PlainTextComponentSerializer.plainText().serialize(messages.getLast()));
+        assertEquals(1, dispatcher.execute("tags unassign", player));
+        assertEquals("Successfully unassigned all your tags",
+                PlainTextComponentSerializer.plainText().serialize(messages.getLast()));
+        assertEquals(2, messages.size());
+        assertEquals(List.of("save"), events);
+        for (String target : List.of("TestPlayer", "Other")) {
+            assertThrows(CommandSyntaxException.class, () -> dispatcher.execute("tags assign vip " + target, player));
+            assertThrows(CommandSyntaxException.class, () -> dispatcher.execute("tags unassign " + target, player));
+        }
+    }
+
+    private void loadPlayerWithMutableData() {
+        NodeMap data = stub(NodeMap.class, (proxy, method, args) -> {
+            if (method.getName().equals("clear")) return true;
+            throw new AssertionError(method);
+        });
+        loadedUser.complete(stub(User.class, (proxy, method, args) -> switch (method.getName()) {
+            case "getNodes" -> List.of();
+            case "data" -> data;
+            default -> throw new AssertionError(method);
+        }));
+    }
+
+    @Test
+    void broadcastsOnlyAfterSuccessfulSave() throws Exception {
+        messaging = Optional.of(stub(MessagingService.class, (proxy, method, args) -> {
+            assertEquals("pushUserUpdate", method.getName());
+            assertSame(loadedUser.join(), args[0]);
+            events.add("push");
+            return null;
+        }));
+        loadPlayerWithMutableData();
+        CommandDispatcher<Object> dispatcher = new CommandDispatcher<>();
+        new TestCommands(new TagsMap(new File("unused-tags.json"), new HashMap<>(), logger), requests::add)
+                .register(dispatcher);
+        saved = new CompletableFuture<>();
+        dispatcher.execute("tags unassign", new Object());
+        assertEquals(List.of("save"), events);
+        saved.complete(null);
+        assertEquals(List.of("save", "push"), events);
+        saved = CompletableFuture.failedFuture(new RuntimeException("save failed"));
+        dispatcher.execute("tags unassign", new Object());
+        assertEquals(List.of("save", "push", "save"), events);
+        assertEquals(1, failures.size());
     }
 
     private void assertFailureReported(Throwable expected) {
