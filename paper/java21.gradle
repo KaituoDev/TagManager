@@ -1,0 +1,70 @@
+// Both Paper 1.21.x modules target Java 21 and compile against their own Paper API.
+def minecraftVersion = project.name.substring('paper-'.length())
+def paperApi = "io.papermc.paper:paper-api:${minecraftVersion}-R0.1-SNAPSHOT"
+
+repositories {
+    mavenCentral()
+    maven {
+        url 'https://repo.helpch.at/releases/'
+        content { includeGroup 'me.clip' }
+    }
+    maven {
+        url 'https://repo.papermc.io/repository/maven-public/'
+        name 'papermc'
+    }
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+}
+
+sourceSets.test.java.srcDir rootProject.file('paper/src/test/java')
+
+dependencies {
+    compileOnly paperApi
+    compileOnly 'net.luckperms:api:5.5'
+    testRuntimeOnly 'net.luckperms:api:5.5'
+    compileOnly('me.clip:placeholderapi:2.11.6') { transitive = false }
+    testImplementation('me.clip:placeholderapi:2.11.6') { transitive = false }
+    implementation project(':common')
+
+    testImplementation paperApi
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.0.0'
+    testImplementation 'org.mockito:mockito-core:5.14.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+processResources {
+    inputs.property 'version', rootProject.version
+    filesMatching('plugin.yml') {
+        expand version: rootProject.version
+    }
+}
+
+jar {
+    archiveClassifier = 'dev'
+}
+
+shadowJar {
+    archiveFileName = "TagManager-Paper-${minecraftVersion}-${rootProject.version}.jar"
+    dependencies {
+        exclude(dependency('net.kyori:.*:.*'))
+        exclude(dependency('org.jspecify:jspecify:.*'))
+    }
+}
+
+tasks.named('assemble') {
+    dependsOn tasks.shadowJar
+}

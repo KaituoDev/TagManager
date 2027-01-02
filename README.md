@@ -14,6 +14,7 @@ the Minecraft target. The final version is the Tag Manager release.
 | `fabric-26.1.2` | `TagManager-Fabric-26.1.2-<version>.jar` | 25 | Native dialogs |
 | `fabric-26.2` | `TagManager-Fabric-26.2-<version>.jar` | 25 | Native dialogs |
 | `paper-1.21.4` | `TagManager-Paper-1.21.4-<version>.jar` | 21+ | Chest menu for Paper 1.21.4 and later |
+| `paper-1.21.10` | `TagManager-Paper-1.21.10-<version>.jar` | 21 | Native dialogs |
 | `paper-26.2` | `TagManager-Paper-26.2-<version>.jar` | 25 | Native dialogs |
 | `velocity` | `TagManager-Velocity-<version>.jar` | 25 | Network commands, data and backend updates |
 
@@ -27,7 +28,7 @@ Install [PlaceholderAPI](https://modrinth.com/plugin/placeholderapi) on each
 Paper server that needs placeholders. The expansion is
 built in. No separate expansion download is needed.
 
-| Value | Fabric | Paper (both builds) |
+| Value | Fabric | Paper (all builds) |
 | --- | --- | --- |
 | Selected ID | `%tagmanager:id%` | `%tagmanager_id%` |
 | MiniMessage with hover description | `%tagmanager:minimessage%` | `%tagmanager_minimessage%` |
@@ -65,10 +66,16 @@ directory. Leave `network` set to `false` (the default).
 In standalone mode, the backend registers `/tags`, owns its local `tags.json`,
 and opens dialogs directly.
 
+### Paper 1.21.10 native dialogs
+
+Use `TagManager-Paper-1.21.10-<version>.jar` for native tag selection on
+Paper 1.21.10 with Java 21. When switching from the chest menu build,
+replace the old jar and keep the existing `plugins/TagManager` directory.
+
 ### Paper 1.21.4 chest menu
 
 Install `TagManager-Paper-1.21.4-<version>.jar` and LuckPerms on Paper 1.21.4
-or later. Install only one Tag Manager Paper build per server. Both builds use
+or later. Install only one Tag Manager Paper build per server. All Paper builds use
 the same `plugins/TagManager/config.json` and `tags.json` files.
 
 `/tags` opens a six-row chest. Each tag is a `minecraft:name_tag` with its
@@ -190,7 +197,7 @@ For example:
 ## Building from source
 
 Use Java 25 to run Gradle, with Java 21 also installed for the shared and
-Paper 1.21.4 tests, and run:
+Paper 1.21.x tests, and run:
 
 ```sh
 ./gradlew :build
@@ -201,19 +208,19 @@ The root tasks provide a unified entry point:
 | Task | Purpose |
 | --- | --- |
 | `:build` | Build and check every module, then collect the installable jars |
-| `:jar` | Package all five builds and collect their installable jars |
+| `:jar` | Package all six builds and collect their installable jars |
 | `:clean` | Remove the root and every module's build outputs |
 
-The five installable jars are collected into the root `build/libs` directory.
+The six installable jars are collected into the root `build/libs` directory.
 Individual module artifacts remain in their own `build/libs` directories.
 `:common` contains the shared command, tag-storage,
 MiniMessage, and dialog-request abstractions; the platform modules supply the
 native command, threading, and dialog integrations.
 
 To build a single target, run a task such as `./gradlew :fabric-26.1.2:build`
-or `./gradlew :paper-1.21.4:build`. Both Fabric modules compile the shared
+or `./gradlew :paper-1.21.10:build`. Both Fabric modules compile the shared
 `fabric/src` sources and tests against their own dependency versions.
-The shared module and Paper 1.21.4 compile to Java 21 bytecode.
+The shared module and both Paper 1.21.x builds compile to Java 21 bytecode.
 The other platform modules compile to Java 25.
 
 ## License

@@ -1,0 +1,7 @@
+name: TagManager
+version: '${version}'
+main: fun.kaituo.tagmanager.paper.TagManagerPlugin
+api-version: '1.21.10'
+authors: [LeChocolatChaud]
+depend: [LuckPerms]
+softdepend: [PlaceholderAPI]

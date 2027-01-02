@@ -15,6 +15,7 @@ def platformArtifacts = [
         'fabric-26.1.2': 'jar',
         'fabric-26.2': 'jar',
         'paper-1.21.4': 'shadowJar',
+        'paper-1.21.10': 'shadowJar',
         'paper-26.2': 'shadowJar',
         velocity: 'shadowJar'
 ]
